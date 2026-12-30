@@ -73,12 +73,32 @@ for (const [language, unit, prefix = '', suffix = '', options = {}] of growthCas
       const count = recovered * n + (tail ? 1 : 0);
       return measure(source, { language, extended }, count, tail);
     }
-    const size = language === 'yaml' ? 36000 : 16000;
-    time(128);
-    const small = time(size / 4);
-    const large = time(size);
-    // Four times the input costs ~4x for a single pass and ~16x for quadratic work.
-    assert(large < 1500 && large < small * 10 + 40,
-      '4x input grew from ' + small.toFixed(1) + ' ms to ' + large.toFixed(1) + ' ms');
+    checkGrowth(time, language === 'yaml' ? 36000 : 16000);
   });
+}
+
+// These malformed probes can all reach the same '>' before a long run of
+// whitespace. The final closing tag forces the JSX vs generic arrow check.
+for (const language of ['tsx', 'js']) {
+  for (const [unit, close, count] of [
+    ['<T extends a={/[//]/}/>;', '\n>', 1],
+    ['<T extends {/[/*]/, ', '*/>', 0],
+    ["<T extends {/\\'/, ", "'>", 0],
+  ]) {
+    test(language + ' shared whitespace after ' + unit, () => {
+      checkGrowth(n => {
+        const source = unit.repeat(n) + close + ' '.repeat(32 * n) + '// tail\n</T>';
+        return measure(source, { language }, count, '// tail');
+      }, 4000);
+    });
+  }
+}
+
+function checkGrowth(time, size) {
+  time(128);
+  const small = time(size / 4);
+  const large = time(size);
+  // Four times the input costs ~4x for a single pass and ~16x for quadratic work.
+  assert(large < 1500 && large < small * 10 + 40,
+    '4x input grew from ' + small.toFixed(1) + ' ms to ' + large.toFixed(1) + ' ms');
 }

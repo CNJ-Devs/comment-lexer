@@ -79,6 +79,13 @@ function after(source, offset, close) {
   return end < 0 ? source.length : end + close.length;
 }
 
+// Only called at delimiters, so the preceding backslash runs are disjoint.
+function escaped(s, index) {
+  let start = index;
+  while (s[start - 1] === '\\') start--;
+  return (index - start) % 2 === 1;
+}
+
 // Stop ordinary strings at EOL for recovery. Raw strings can span lines and use exact fences.
 function quoted(s, i, close, multiline = false, escape = '\\', doubled = false, open) {
   if (!escape && multiline && !doubled) return after(s, i, close);
@@ -159,8 +166,10 @@ function firstPhpTag(s) {
   if (tag < 1) return tag;
   // PHP statements allow both echo'...' and trailing # comments. Only
   // apply the prose exceptions for contractions, URLs and hashes otherwise.
-  const statement = /(?:^|[;{}])\s*(?:\$\w|(?:echo|print|return|include|require)\b)/i.test(s.slice(0, tag));
-  const html = /<[a-z!][\w:.-]*(?=\/?>|\s+[\w:@-])/;
+  const head = s.slice(0, tag);
+  const statement = /(?:^|[;{})])\s*\$[a-z_\x80-\xff]/i.test(head) ||
+    /\b(?:echo|print|return|include|require)\b\s*(?:["'\x60$(\d]|(?:true|false|null)\b)/i.test(head);
+  const html = /<!--|<[a-z!][\w:.-]*(?=\/?>|\s+[\w:@-])/;
   const tokens = new RegExp(languages.php[1].source + '|' + html.source, 'gi');
   let i = 0, match;
   while (tag >= 0 && (match = matchAt(tokens, s, i)) && match.index < tag) {
@@ -180,7 +189,7 @@ function firstPhpTag(s) {
     } else if (/["'\x60]/.test(token)) {
       if (!statement && token === "'" && /\w/.test(before) && /\w/.test(s[i])) continue;
       i = quoted(s, i, token, true);
-      if (s[i - 1] !== token) return tag;
+      if (s[i - 1] !== token || escaped(s, i - 1)) return tag;
     }
     if (i > tag) tag = s.indexOf('<?', i);
   }
@@ -366,7 +375,8 @@ function previousWord(s, offset) {
   let start = end;
   while (start && /\w/.test(s[start - 1])) start--;
   const before = skipSpaceLeft(s, start);
-  const member = s[before - 1] === '.' || s.endsWith('::', before);
+  const dot = s[before - 1] === '.' && s[before - 2] !== '.';
+  const member = dot || s.endsWith('::', before);
   return { word: s.slice(start, end), before, member };
 }
 
@@ -573,7 +583,8 @@ function regexEnd(s, start, fragment = false) {
     const ch = s[i];
     if (ch === '\r' || ch === '\n') return i;
     if (fragment && !inClass) {
-      const stringOperand = /["'\x60]/.test(ch) && /[(,=+?:\s]/.test(s[i - 1]);
+      const groupedQuote = i === start + 2 && s[i - 1] === '(' && s[i + 1] === ')';
+      const stringOperand = !groupedQuote && /["'\x60]/.test(ch) && /[(,=+?:\s]/.test(s[i - 1]);
       if (ch === ';' || stringOperand) return i;
     }
     if (ch === '\\' && !/[\r\n]/.test(s[i + 1])) i++;
@@ -592,7 +603,13 @@ function ofFragment(s, offset, probe) {
   const slash = offset + open[0].length - 1;
   const end = regexEnd(s, slash, true);
   probe.end = end;
-  return s[end - 1] === '/' && !!matchAt(/\.[a-z_$][\w$]*\s*\(/iy, s, end);
+  if (s[end - 1] !== '/' || !matchAt(/\.[a-z_$][\w$]*\s*\(/iy, s, end)) return false;
+  // A grouped quote can also start a string operand containing the apparent
+  // method call. Stop at the next slash to keep successive probes disjoint.
+  const quote = s[slash + 2];
+  if (s[slash + 1] !== '(' || !/["'\x60]/.test(quote)) return true;
+  const boundary = matchAt(/["'\x60/;\r\n]/g, s, end);
+  return boundary?.[0] !== quote || s[boundary.index - 1] !== ')';
 }
 
 // JSX text can contain arbitrarily many overlapping apparent comments. Build a
@@ -621,18 +638,38 @@ function signatureEnds(s, trivia) {
   const close = new Uint32Array(s.length + 1);
   const group = new Uint32Array(s.length + 1);
   const arrow = new Uint8Array(s.length + 1);
+  const lineComment = new Uint8Array(s.length + 1);
   const quotes = {};
+  // Mark operand positions after trivia so a comment between '=' and a
+  // regex cannot turn the regex into division (or the reverse).
+  const regexStarts = new Uint8Array(s.length);
+  for (const match of s.matchAll(/=>|\breturn\b|[=({\[,!?:;]/g)) {
+    if (match[0] === 'return' && /[.#]$/.test(prefix(s, match.index))) continue;
+    const operand = trivia[match.index + match[0].length];
+    if (s[operand] === '/') regexStarts[operand] = 1;
+  }
+  let literalEnd = 0, classEnd = 0;
   close[s.length] = group[s.length] = s.length;
   for (let i = s.length - 1; i >= 0; i--) {
     const ch = s[i];
+    lineComment[i] = /\s/.test(ch) ? lineComment[i + 1] : s.startsWith('//', i);
     let next = i + 1;
+    // For each suffix, track the next regex terminator starting outside
+    // or inside a character class. Slashes within [...] cannot close it.
+    if (ch === '\r' || ch === '\n') literalEnd = classEnd = 0;
+    else if (ch === ']' && !escaped(s, i)) classEnd = literalEnd;
+    else if (ch === '[' && !escaped(s, i)) literalEnd = classEnd;
+    else if (ch === '/' && !escaped(s, i)) {
+      if (literalEnd && regexStarts[i]) next = literalEnd;
+      literalEnd = i + 1;
+    }
     if (s.startsWith('=>', i)) {
       arrow[i] = 1;
       close[i] = close[i + 2];
       group[i] = group[i + 2];
       continue;
     }
-    if (')}]>'.includes(ch) || s.startsWith('/>', i)) {
+    if (')}]>'.includes(ch) || (next === i + 1 && s.startsWith('/>', i))) {
       close[i] = i;
       // A greater-than comparison inside a default expression cannot end its parameter list.
       group[i] = ')}]'.includes(ch) ? i : group[next];
@@ -642,17 +679,15 @@ function signatureEnds(s, trivia) {
     else if (brackets[ch]) {
       const end = ch === '<' ? close[next] : group[next];
       if (s[end] === brackets[ch]) next = end + 1;
-    } else if (/["'\x60]/.test(ch)) {
+    } else if (/["'\x60]/.test(ch) && !escaped(s, i)) {
       next = quotes[ch] ?? next;
-      let start = i;
-      while (s[start - 1] === '\\') start--;
-      if ((i - start) % 2 === 0) quotes[ch] = i + 1;
+      quotes[ch] = i + 1;
     }
     close[i] = close[next];
     group[i] = group[next];
     if (ch !== ';') arrow[i] = arrow[next];
   }
-  return { close, group, arrow };
+  return { close, group, arrow, lineComment };
 }
 
 // A closing tag distinguishes rendered parentheses from a generic signature.
@@ -689,7 +724,7 @@ function genericProbe(s) {
       start++;
       if (typed) return true;
       // A line comment here is rendered JSX, even if the next line is an arrow.
-      if (hasTag && matchAt(/\s*\/\//y, s, start)) return false;
+      if (hasTag && ends.lineComment[start]) return false;
       if (!next(/\(/y)) return false;
       if (!hasTag) return true;
       start = ends.group[start];

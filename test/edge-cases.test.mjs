@@ -2151,3 +2151,40 @@ extended('fragment.js', "of /a'b/.test(x); «// real»");
 native('fragment.php', "echo'foo <?php '; «// real»");
 native('fragment.php', 'echo 1 «# <?php example»', '; «// real»');
 native('fragment.php', '$value = 1 «# <?php example»', '; «// real»');
+
+// A later JSX tag with the same name forces a full signature check.
+for (const pattern of ['/\\"/', '/[}]/', '/[)]/', '/[//]/', '/[/*]/', '/[\\]]/']) {
+  native('pattern.tsx pattern.js', 'const f = <T extends unknown>(r = ' + pattern + ') => "ok"; «// first»',
+    'const view = <T>// rendered</T>; «// last»');
+}
+native('pattern.tsx', 'const f = <T extends unknown>(r = /[}]/) => 1; «// real»',
+  'const v = <T></T>; «// end»');
+native('pattern.tsx', 'const f = <T extends unknown>(x: T = /\\"/) => "ok"; «// first»',
+  'const view = <T>// rendered</T>; «// last»');
+for (const operator of ['..', '...']) {
+  native('range.rb', 'x = 1', 'range = 0' + operator + 'x <<BITS', '«# real»');
+}
+extended('fragment.js', "of /(')/.test(x); «// real»");
+for (const prose of ['<!-- // -->', '<!-- # note -->', '$5 at https://example.com',
+  'Return to https://example.com', 'Include #1']) {
+  native('prose.php', prose + ' <?php «// real »?> // outside');
+}
+native('fragment.php', "if ($ok) echo'hi <?php // hidden ?>'; «// real»");
+native('prose.php', 'Unfinished "quote <?php «// real »?>\\"');
+native('fragment.php', 'echo "tag <?php // hidden ?>\\\\"; «// real»');
+extended('division.js', 'of /("a/.bar(x)"); «// real»');
+native('pattern.tsx', 'const f = <T extends unknown>(r = () => /[}]/) => 1; «// real»',
+  'const v = <T></T>; «// end»');
+native('pattern.tsx', 'const f = <T extends unknown>(r = «/* note */» /[}]/) => 1; «// real»',
+  'const v = <T></T>; «// end»');
+native('pattern.tsx', 'const f = <T extends unknown>(r = a «/* note */» / 2) => 1; «// real»',
+  'const v = <T></T>; «// end»');
+for (const member of ['obj.return', 'obj?.return', 'obj. return']) {
+  native('division.tsx', 'const f = <T extends unknown>(r = ' + member + ' / 2) => 1; «// first»',
+    'const v = <T></T>; «// end»');
+}
+extended('division.js', 'of /(")/.bar(x)"); «// real»', "of /(')/.bar(x)'); «// next»");
+extended('fragment.js', "of /(')/.test('text'); «// real»");
+for (const expression of ['echo true', 'print false', 'return null']) {
+  native('literal.php', expression + ' «# <?php fake»', '; «// real»');
+}
