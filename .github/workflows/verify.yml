@@ -1,0 +1,30 @@
+name: verify
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install devDependencies for differential tests
+        if: hashFiles('package-lock.json') != ''
+        run: npm ci
+
+      - name: Run Trust Gates baseline
+        run: npx --yes --package=https://github.com/CNJ-Devs/trust-gates/archive/fefb649a631d749ff45f04f9ab3c990d88e298cf.tar.gz -- trust-gates-run --repo .

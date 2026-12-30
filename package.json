@@ -1,0 +1,40 @@
+{
+  "name": "comment-lexer",
+  "version": "0.1.0",
+  "description": "Zero-dependency, synchronous polyglot comment lexer — extracts positioned comment spans across 25+ languages without regex false positives.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "exports": {
+    ".": "./src/index.mjs"
+  },
+  "files": [
+    "src/",
+    "LICENSE",
+    "README.md"
+  ],
+  "keywords": [
+    "comment-lexer",
+    "comment-extractor",
+    "extract-comments",
+    "comments",
+    "lexer",
+    "polyglot",
+    "multilang",
+    "zero-dependency",
+    "strip-comments",
+    "todo"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/CNJ-Devs/comment-lexer.git"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "acorn": "^8.19.2"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://raw.githubusercontent.com/CNJ-Devs/trust-gates/fefb649a631d749ff45f04f9ab3c990d88e298cf/skills/trust-gates/assets/templates/trust-gates.schema.json",
+  "version": 2,
+  "ref": "fefb649a631d749ff45f04f9ab3c990d88e298cf",
+  "receiptPath": ".ofidd/runtime/trust-gates/receipt.json",
+  "gates": [
+    {
+      "id": "L0:syntax-and-layout",
+      "command": "bash scripts/verify-syntax.sh",
+      "budgetMs": 5000
+    },
+    {
+      "id": "L1:tests",
+      "command": "node --test test/*.test.mjs",
+      "budgetMs": 30000
+    }
+  ]
+}
