@@ -2027,3 +2027,30 @@ native('raw.html', '<script>const s = "<!-- hidden -->";</script>«<!-- real -->
   '<STYLE>.x { content: "<!-- hidden -->" }</STYLE>«<!-- after -->»');
 native('raw.vue raw.svelte', '<script>const s = "<!-- hidden -->"; «// real»</script>«<!-- real -->»',
   '<style>.x { content: "<!-- hidden -->" } «/* css */»</style>');
+
+// JSX tag state and generic constraints.
+native('tags.tsx', 'const a = <Box<T />;', 'const b = <Div>// rendered</Div>; «// real»');
+native('attrs.tsx attrs.js', 'const x = <X extends={true}>// rendered</X>; «// real»',
+  'const y = <X extends = "string">/* rendered */</X>; «// after»');
+native('types.tsx', 'const f = <T «/* type */» extends object>(x: T) => x; «// end»');
+native('header.vue header.svelte', '<script>#!foo', '«// real»</script>');
+extended('extra.hs', '«/* a /* b */» x «-- real»', '«{- a {- b -} outer -}»');
+native('raw.html', '<textarea title=">"><!-- hidden --></TEXTAREA>«<!-- real -->»');
+native('raw.xml raw.svg', '<![CDATA[<!-- literal -->]]>«<!-- real -->»');
+native('a.lisp a.scm a.clj', '(def s "first', '; hidden', 'last") «; real»');
+native('a.ex a.exs', 's = ~S"""', '# hidden', '""" «# real»', 's = ~H"""', '# hidden', '""" «# real»',
+  "s = ~s'''", '# hidden', "''' «# real»");
+native('a.sh', 'cat <<EOF', 'payload\\', 'EOF', '# hidden', 'EOF', '«# real»');
+native('a.sh', "cat <<'EOF'", 'payload\\', 'EOF', '«# quoted»', 'cat <<EOF', 'payload\\\\', 'EOF', '«# even»');
+native('a.sh', 'cat <<EOF', 'EO\\', 'F', '«# joined»');
+native('a.php', '<p>// html</p><?php echo 1; «// real »?> <b># text</b>',
+  "<?= '?>' «/* ?> */» «# short »?> // outside", '<?php «// final»');
+native('fragment.php', 'echo 1; «// real»', '«# next»');
+native('a.rb', 'x = 1', 'y = 2', 'mask = x <<y', '«# real»');
+native('a.py', 's = f"{data["#key"]}" «# real»', "s = f'{row['#id']}' «# next»");
+native('a.rb', 'puts <<text', '# hidden', 'text', '«# real»');
+native('x.tsx', 'type F = <T «/*/ trivia */»> «/*/ more */» (v: T) => T; «// ok»');
+extended('of.js', 'const of = 2; of / 2; «// division»');
+native('shift.rb', 'x = 1', 'mask = x <<y', '«# still code»', 'y', '«# after»');
+native('boolean.tsx', 'const node = <X extends>// rendered</X>; «// real»',
+  'const empty = <X extends />; «// after»');

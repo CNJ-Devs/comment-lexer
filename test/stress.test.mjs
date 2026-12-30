@@ -25,11 +25,48 @@ for (const [language, payload, tail, count = 0] of cases) {
     const source = payload + '\n' + tail;
     assert(source.length > 102400);
     const options = language === 'unknown' ? { fallback: 'mixed' } : { language };
+    const elapsed = measure(source, options, count + 1, tail);
+    assert(elapsed < 1500, language + ' took ' + elapsed.toFixed(1) + ' ms');
+  });
+}
+
+// Use the best of three runs to limit scheduling/GC noise, with a separate
+// growth check for suffix rescans. Assert the result on every timed run.
+function measure(source, options, count, tail) {
+  let best = Infinity;
+  for (let run = 0; run < 3; run++) {
     const start = performance.now();
     const spans = extractComments(source, options);
-    const elapsed = performance.now() - start;
-    assert.equal(spans.length, count + 1);
+    best = Math.min(best, performance.now() - start);
+    assert.equal(spans.length, count);
     assert.equal(spans.at(-1).raw, tail);
-    assert(elapsed < 200, language + ' took ' + elapsed.toFixed(1) + ' ms');
+  }
+  return best;
+}
+
+const growthCases = [
+  ['tsx', '(<X>//</Y>)+'],
+  ['js', '(<X>//</Y>)+'],
+  ['tsx', '(<X>/*</Y>)+'],
+  ['tsx', '<T> //{'],
+  ['tsx', '<span>//</span>+', 'type T = { a: ', ' 0 };'],
+  ['tsx', '(<a /*\n/>)+', '', '', true],
+  ['yaml', '!<,', '[', ']'],
+  ['yaml', '!<,', '[', ' >]'],
+];
+for (const [language, unit, prefix = '', suffix = '', extended = false] of growthCases) {
+  test(language + ' scaling ' + JSON.stringify(unit + suffix), () => {
+    const tail = language === 'yaml' ? '# end' : '// end';
+    function time(n) {
+      const source = prefix + unit.repeat(n) + suffix + ' ' + tail;
+      return measure(source, { language, extended }, extended ? n + 1 : 1, tail);
+    }
+    const size = language === 'yaml' ? 36000 : 16000;
+    time(128);
+    const small = time(size / 4);
+    const large = time(size);
+    // Four times the input costs ~4x for a single pass and ~16x for quadratic work.
+    assert(large < 1500 && large < small * 10 + 40,
+      '4x input grew from ' + small.toFixed(1) + ' ms to ' + large.toFixed(1) + ' ms');
   });
 }

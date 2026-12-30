@@ -31,11 +31,13 @@ source.slice(spans[0].startOffset, spans[0].endOffset); // '// retry'
 | `opener` | Matched prefix, including variable-width Lua fences. JavaScript uses `//` even on doc lines. Rust and Zig distinguish `///` and `//!`. |
 | `text` | Remove the opener and any matched outer closer. Preserve whitespace, newlines, decorative stars and nested delimiters. |
 
-Pass a canonical `language` to override filename detection. The `js` family uses a TypeScript filename to distinguish angle casts from JSX. Ordinary unterminated JS strings recover at the next unescaped newline. Open multiline literals hide the rest of the input. Unclosed blocks run through EOF.
+Pass `filename` or its alias `path` to detect the language. For example, `extractComments(source, { path: "lib/a.js" })` selects JavaScript. An explicit `language` wins, followed by `filename` and then `path`. Passing `null` for options is equivalent to omitting them.
+
+The `js` family uses a TypeScript filename to distinguish angle casts from JSX. Ordinary unterminated JS strings recover at the next unescaped newline. Open multiline literals hide the rest of the input. Unclosed blocks run through EOF.
 
 Unknown or missing languages return `[]`. Set `fallback: 'mixed'` to try common delimiters at conservative boundaries in unrecognized files. This mode skips common URLs, globs and operators and recovers unclosed C and HTML blocks at EOL. Strict JSON always returns `[]`.
 
-For tools that accept additional comment forms, `extended: true` enables `//` in CSS (including component styles), C blocks in Lua and Haskell, and EOL recovery for unmatched C and HTML openers. It ignores standalone leading stars in mixed mode.
+For tools that accept additional comment forms, `extended: true` enables `//` in CSS (including component styles), C blocks in Lua and Haskell, and EOL recovery for unmatched C and HTML openers. It also recognizes isolated `of /pattern/.method` loop fragments. A leading `*` by itself never opens a mixed-mode comment.
 
 ## Where boundaries matter
 
@@ -73,12 +75,12 @@ Two related tools have different output contracts. This comparison uses their pu
 
 Makefile (including GNUmakefile and BSDmakefile), Dockerfile, Containerfile and .env select `hash`. Gemfile and Rakefile select `ruby`. Known extensions take precedence over these names and their dotted variants. The JSONC exceptions are `tsconfig*.json`, `jsconfig*.json`, `.vscode/*.json` and `.devcontainer/devcontainer.json`.
 
-HTML scans markup comments and skips script and style contents. Vue and Svelte also scan script and style sections using their `lang` attributes. This is a lexer. Ambiguous slash expressions, JSX versus generics, dialect-specific interpolation and malformed input use heuristics. It does not validate syntax or evaluate preprocessing directives.
+HTML scans markup comments and skips script, style, textarea and CDATA contents. Vue and Svelte also scan script and style sections using their `lang` attributes. PHP scans tagged regions when a `<?` opener is present and treats untagged input as a PHP fragment. Python f-string replacement fields can reuse the outer quotes. This is a lexer. Ambiguous slash expressions, JSX versus generics, dialect-specific interpolation and malformed input use heuristics. It does not validate syntax or evaluate preprocessing directives.
 
 ## Verification and size
 
-Run `npm ci && npm test`. The suite covers direct spans, cases adapted from [OFIDD](https://github.com/CNJ-Devs/ofidd/tree/61a1555/tests/hygiene), Acorn differential checks and 100 KiB+ stress inputs. Acorn is a development dependency only.
+Run `npm ci && npm test`. The suite covers direct spans, cases adapted from [OFIDD](https://github.com/CNJ-Devs/ofidd/tree/61a1555/tests/hygiene), Acorn differential checks and 100 KiB+ stress inputs. Scaling tests compare fourfold input growth and use repeated runs to reduce timing noise. Acorn is a development dependency only.
 
-At this revision `wc -lc src/*.mjs` reports **496 lines, 23,547 bytes**. On an Apple M4 Pro running Node 22.20.0, scanning Acorn 8.19.2's ESM file (236,458 bytes, 1,005 comments) took a median **12.74 ms**, or **18.6 MB/s**. This measures only `extractComments(source, { language: 'js' })` on the in-memory UTF-8 source, with 10 warm-ups followed by 51 timed calls. Throughput depends on the language, comment density and host.
+At this revision `wc -lc src/*.mjs` reports **650 lines, 29,624 bytes**. On an Apple M4 Pro running Node 22.20.0, scanning Acorn 8.19.2's ESM file (236,458 bytes, 1,005 comments) took a median **18.80 ms**, or **12.6 MB/s**. This measures only `extractComments(source, { language: 'js' })` on the in-memory UTF-8 source, with 10 warm-ups followed by 51 timed calls. Throughput depends on the language, comment density and host.
 
 [MIT](LICENSE)

@@ -78,3 +78,31 @@ test('ordinary strings recover at EOL while open multiline literals hide the rem
   }
   assert.deepEqual(extractComments('"oops\r// yes', { language: 'js' }).map(x => x.startLine), [2]);
 });
+
+test('path aliases filename, explicit options take precedence and null is safe', () => {
+  const raw = options => extractComments('// real', options).map(span => span.raw);
+  assert.deepEqual(raw({ path: 'lib/a.js' }), ['// real']);
+  assert.deepEqual(raw({ path: 'lib/a.js', filename: 'data.json' }), []);
+  assert.deepEqual(raw({ path: 'data.json', language: 'js' }), ['// real']);
+  assert.deepEqual(raw({ filename: null, path: 'lib/a.js' }), ['// real']);
+  assert.deepEqual(raw(null), []);
+  assert.deepEqual(extractComments('const x = <Foo>bar; // cast', { path: 'lib/a.ts' })
+    .map(span => span.raw), ['// cast']);
+});
+
+test('mixed mode ignores list bullets with and without extended syntax', () => {
+  const input = '* item\n  * next\n; keep\n# keep';
+  for (const extended of [false, true]) {
+    assert.deepEqual(extractComments(input, { fallback: 'mixed', extended }).map(x => x.raw),
+      ['; keep', '# keep']);
+  }
+});
+
+test('extended recovery accounts for unmatched outer nested blocks', () => {
+  const input = '/* outer /* inner */\r\n// real';
+  assert.equal(extractComments(input, { language: 'rust' })[0].raw, input);
+  const spans = extractComments(input, { language: 'rust', extended: true });
+  assert.deepEqual(spans.map(x => [x.startLine, x.raw, x.text]), [
+    [1, '/* outer /* inner */', ' outer /* inner */'], [2, '// real', ' real'],
+  ]);
+});

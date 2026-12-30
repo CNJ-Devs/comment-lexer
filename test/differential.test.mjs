@@ -5,7 +5,11 @@ import { parse } from 'acorn';
 import { extractComments } from 'comment-lexer';
 
 const fixtures = {
-  "doc lines": "/// docs\n//! banner\n/** doc */",
+  'of binding and separator': 'for (const of of /[/*]/.source) {} // after\n// next',
+  'private keyword': 'class X { #return = 2; f() { return this.#return / 2; // real\n} }',
+  'contextual of': 'const of = 6; const n = of / 2; // real\nof / 3; // after',
+  'for-of regex': 'for (const item of /[/*]/.source) { /* inside */ } // after',
+  'doc lines': "/// docs\n//! banner\n/** doc */",
   "contextual identifiers": "const control = 12; control / 2; // tail",
   "Acorn ESM distribution": readFileSync(new URL(import.meta.resolve("acorn")), "utf8"),
   'hashbang and EOLs': '#!/usr/bin/env node\r// one\r\nlet s="🙃"; /* two\nthree */ // last',

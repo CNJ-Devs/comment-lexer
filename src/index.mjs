@@ -1,28 +1,40 @@
 // Each row selects a token stream. Only syntax with context-dependent boundaries needs a hook.
 const slash = /\/\/[/!]?|\/\*|["']/g;
 const triple = /#|"""|'''|["']/g;
-const markup = /<!--|<[a-z!?][\w:.-]*/gi;
-const rubyTokens = /\r\n?|\n|(?<![<\w)\]"'])<<([~-]?)(?:'([^']+)'|"([^"]+)"|(\w+))|\?\\?["']|%[qQwWiIxsr]?[^\w\s]|[/#"'\x60]/g;
+const markup = /<!\[CDATA\[|<!--|<[a-z!?][\w:.-]*/gi;
+const rubyTokens = new RegExp([
+  /\r\n?|\n|\b[a-z_]\w*(?=[ \t]*=(?![=>~]))/,
+  /(?<![<\w)\]"'])<<([~-]?)(?:'([^']+)'|"([^"]+)"|(\w+))/,
+  /\?\\?["']|%[qQwWiIxsr]?[^\w\s]|[/#"'\x60]/,
+].map(pattern => pattern.source).join('|'), 'g');
 const languages = {
-  js: ['js mjs cjs ts mts cts'], jsx: ['jsx mjsx cjsx'], tsx: ['tsx mtsx ctsx'],
-  vue: ['vue', markup], svelte: ['svelte', markup],
-  html: ['html htm xhtml xml svg', markup], c: ['c m mm', slash],
+  js: ['js mjs cjs ts mts cts'],
+  jsx: ['jsx mjsx cjsx'],
+  tsx: ['tsx mtsx ctsx'],
+  vue: ['vue', markup],
+  svelte: ['svelte', markup],
+  html: ['html htm xhtml xml svg', markup],
+  c: ['c m mm', slash],
   cpp: ['cc cpp cxx h hh hpp hxx', /\/\/[/!]?|\/\*|R"([^\s()\\]{0,16})\(|\b\d(?:[eEpP][+-]|'\w|[\w.])*|["']/g],
   csharp: ['cs', /\/\/[/!]?|\/\*|@\$?"|"{3,}|["']/g],
-  java: ['java', slash], kotlin: ['kt kts', slash],
+  java: ['java', slash],
+  kotlin: ['kt kts', slash],
   swift: ['swift', /\/\/[/!]?|\/\*|(#+)("""(?=[\r\n]|$)|")|#+|["']/g],
   go: ['go', /\/\/[/!]?|\/\*|["'`]/g],
   rust: ['rs', /\/\/[/!]?|\/\*|\b[bc]?r(#*)"|'[\p{L}_][\p{L}\d_]*(?![\p{L}\d_'])|["']/gu],
   zig: ['zig', /\/\/[/!]?|\\\\[^\r\n]*|["']/g],
-  scala: ['scala sc', slash], dart: ['dart', slash],
+  scala: ['scala sc', slash],
+  dart: ['dart', slash],
   groovy: ['groovy gradle', /\/\/[/!]?|\/\*|\$\/|[/"']/g],
-  php: ['php phtml', /\r\n?|\n|\/\/[/!]?|\/\*|#(?!\[)|<<<[ \t]*['"]?(\w+)['"]?|["'`]/g],
-  python: ['py pyw pyi', triple], ruby: ['rb', rubyTokens],
+  php: ['php phtml', /\?>|\r\n?|\n|\/\/[/!]?|\/\*|#(?!\[)|<<<[ \t]*['"]?(\w+)['"]?|["'`]/g],
+  python: ['py pyw pyi', triple],
+  ruby: ['rb', rubyTokens],
   perl: ['pl pm', /(?<!\$)#|%r\{|[/"'\x60]/g],
-  elixir: ['ex exs', /~[a-zA-Z][\/|"'([{<]|#|"""|'''|["']/g],
+  elixir: ['ex exs', /~[a-zA-Z](?:"""|'''|[\/|"'([{<])|#|"""|'''|["']/g],
   shell: ['sh bash zsh ksh fish'],
   powershell: ['ps1 psm1 psd1', /<#|#|@["'](?=[\r\n])|`[\s\S]|["']/g],
-  yaml: ['yaml yml'], toml: ['toml', triple],
+  yaml: ['yaml yml'],
+  toml: ['toml', triple],
   css: ['css', /\burl\(|\/\*|["']/gi],
   scss: ['scss less', /\burl\(|\/\/|\/\*|["']/gi],
   sql: ['sql', /--|\/\*|(?<![\w$])\$(?:[a-z_]\w*)?\$|["'`]/gi],
@@ -30,11 +42,13 @@ const languages = {
   haskell: ['hs lhs', /\{-|--|"|(?<![\w'])'/g],
   lisp: ['lisp lsp el clj cljc cljs scm rkt', /;|"|#\|/g],
   ini: ['ini asm', /;|["']/g],
-  properties: ['properties'], gitignore: ['gitignore'],
+  properties: ['properties'],
+  gitignore: ['gitignore'],
   hash: ['mk mak tcl env conf r dockerfile', /#|["']/g],
-  json: ['json'], jsonc: ['jsonc json5', slash],
+  json: ['json'],
+  jsonc: ['jsonc json5', slash],
 };
-const mixedTokens = /<!--|\/\*|\/\/[/!]?|--+|#+|;+|\*(?!\/)|%r\{|"""|'''|[/"'\x60]/g;
+const mixedTokens = /<!--|\/\*|\/\/[/!]?|--+|#+|;+|%r\{|"""|'''|[/"'\x60]/g;
 export const SUPPORTED_LANGUAGES = Object.freeze(Object.keys(languages));
 const extensions = new Map(SUPPORTED_LANGUAGES.flatMap(id => languages[id][0].split(' ').map(ext => [ext, id])));
 
@@ -52,7 +66,7 @@ export function detectLanguage(filename = '') {
 const physicalRow = /[^\r\n]*(?:\r\n?|\n|$)/y;
 const newline = /\r\n?|\n/g;
 const pairs = { '/*': '*/', '<!--': '-->', '{-': '-}', '<#': '#>', '#|': '|#' };
-const nested = new Set(['rust', 'swift', 'kotlin', 'scala', 'dart', 'haskell', 'lisp']);
+const nestedC = new Set(['rust', 'swift', 'kotlin', 'scala', 'dart']);
 const brackets = { '(': ')', '[': ']', '{': '}', '<': '>' };
 
 function matchAt(pattern, source, offset) {
@@ -84,8 +98,44 @@ function quoted(s, i, close, multiline = false, escape = '\\', doubled = false, 
   return i;
 }
 
-export function extractComments(source, options = {}) {
-  let { filename, language = detectLanguage(filename), fallback = 'none', extended = false } = options;
+// Cache inner matches when EOL recovery may revisit a malformed outer block.
+function nestedEnd(s, start, opener, cache) {
+  if (cache?.has(start)) return cache.get(start);
+  const tokens = opener === '/*' ? /\/\*|\*\//g : opener === '{-' ? /\{-|-\}/g : /#\||\|#/g;
+  tokens.lastIndex = start + opener.length;
+  const stack = [start];
+  let part;
+  while ((part = tokens.exec(s))) {
+    if (part[0] === opener) stack.push(part.index);
+    else {
+      const index = stack.pop();
+      cache?.set(index, tokens.lastIndex);
+      if (!stack.length) return tokens.lastIndex;
+    }
+  }
+  if (cache) for (const index of stack) cache.set(index, undefined);
+}
+
+// Replacement fields can reuse the outer quotes in Python 3.12.
+function pythonString(s, i, fence) {
+  let braces = 0;
+  while (i < s.length) {
+    if (!braces && s.startsWith(fence, i)) return i + fence.length;
+    const ch = s[i++];
+    if (ch === '\\' || (!braces && ch === '{' && s[i] === '{')) i++;
+    else if (ch === '{') braces++;
+    else if (braces && ch === '}') braces--;
+    else if (braces && /["']/.test(ch)) i = quoted(s, i, ch);
+    else if (fence.length === 1 && !braces && /[\r\n]/.test(ch)) break;
+  }
+  return i;
+}
+
+export function extractComments(source, options) {
+  const opts = options ?? {};
+  const file = opts.filename ?? opts.path ?? '';
+  const { fallback = 'none', extended = false } = opts;
+  let language = opts.language ?? detectLanguage(file);
   if (!Object.hasOwn(languages, language)) {
     if (fallback !== 'mixed') return [];
     language = 'mixed';
@@ -99,26 +149,27 @@ export function extractComments(source, options = {}) {
   }
   function scan(s, lang, base = 0) {
     const mixed = lang === 'mixed';
-    const lastClose = (mixed || extended) && {
+    const php = lang === 'php';
+    const nestedEnds = extended && nestedC.has(lang) ? new Map() : null;
+    const lastClose = mixed || extended ? {
       '/*': s.lastIndexOf('*/'), '<!--': Math.max(s.lastIndexOf('-->'), s.lastIndexOf('--!>')),
-    };
+    } : null;
     function comment(start, token, close = pairs[token]) {
       const body = start + token.length;
       let end, closed = false;
-      if (!close || lastClose[token] < body) {
-        end = matchAt(/[\r\n]/g, s, body)?.index ?? s.length;
+      if (!close || (lastClose && Object.hasOwn(lastClose, token) && lastClose[token] < body)) {
+        end = matchAt(php ? /[\r\n]|\?>/g : /[\r\n]/g, s, body)?.index ?? s.length;
       } else if (token === '<!--') {
         const terminator = matchAt(/--!?>/g, s, body);
         close = terminator?.[0] ?? close;
         closed = !!terminator;
         end = terminator ? terminator.index + close.length : s.length;
-      } else if (nested.has(lang) && pairs[token]) {
-        const delimiters = token === '/*' ? /\/\*|\*\//g : token === '{-' ? /\{-|-\}/g : /#\||\|#/g;
-        delimiters.lastIndex = body;
-        let depth = 1, part;
-        while (depth && (part = delimiters.exec(s))) depth += part[0] === token ? 1 : -1;
-        closed = !depth;
-        end = depth ? s.length : delimiters.lastIndex;
+      } else if (token === '{-' || token === '#|' || (token === '/*' && nestedC.has(lang))) {
+        const recover = extended && token === '/*';
+        const result = nestedEnd(s, start, token, nestedEnds);
+        closed = result !== undefined;
+        end = result ?? s.length;
+        if (!closed && recover) end = matchAt(/[\r\n]/g, s, body)?.index ?? s.length;
       } else {
         const index = s.indexOf(close, body);
         closed = index >= 0;
@@ -132,13 +183,17 @@ export function extractComments(source, options = {}) {
       return end;
     }
     if (lang === 'json') return;
-    if (/^(js|jsx|tsx|ts)$/.test(lang)) return script(s, lang, comment);
+    if (/^(js|jsx|tsx|ts)$/.test(lang)) return script(s, lang, comment, base, extended);
     if (/^(yaml|shell|properties|gitignore)$/.test(lang)) return rows(s, lang, comment);
     if (extended && lang === 'css') lang = 'scss';
     let tokens = mixed ? mixedTokens : languages[lang][1];
     if (extended && /^(lua|haskell)$/.test(lang)) tokens = new RegExp('/\\*|' + tokens.source, 'g');
-    let i = 0, match;
+    const firstTag = php ? s.indexOf('<?') : -1;
+    let i = firstTag === -1 ? 0 : firstTag + 2;
+    let match;
     const pending = [];
+    const rubyLocals = lang === 'ruby' ? new Set() : null;
+    let rubyTerminators;
     while ((match = matchAt(tokens, s, i))) {
       const [token, a, b] = match;
       const start = match.index;
@@ -147,12 +202,25 @@ export function extractComments(source, options = {}) {
       if (pending.length && /^[\r\n]/.test(token)) {
         for (const doc of pending) i = heredoc(s, i, doc);
         pending.length = 0;
+      } else if (rubyLocals && /^[a-z_]/.test(token)) {
+        rubyLocals.add(token);
+      } else if (token === '?>' && firstTag !== -1) {
+        const next = s.indexOf('<?', i);
+        if (next < 0) break;
+        i = next + 2;
       } else if (token === '<!--') i = comment(start, token);
+      else if (token === '<![CDATA[') i = after(s, i, ']]>');
       else if (tokens === markup) {
         const tag = matchAt(/(?:[^<>"']|"[^"]*"|'[^']*')*>/y, s, i);
         if (!tag) continue;
         i += tag[0].length;
-        if (!/^<(script|style)$/i.test(token) || tag[0].endsWith('/>')) continue;
+        if (tag[0].endsWith('/>')) continue;
+        if (token.toLowerCase() === '<textarea') {
+          const close = matchAt(/<\/textarea\s*>/gi, s, i);
+          i = close ? close.index + close[0].length : s.length;
+          continue;
+        }
+        if (!/^<(script|style)$/i.test(token)) continue;
         const scriptTag = token.toLowerCase() === '<script';
         const end = matchAt(scriptTag ? /<\/script\s*>/gi : /<\/style\s*>/gi, s, i);
         const attrs = /"[^"]*"|'[^']*'|(?<!\S)lang\s*=\s*(['"]?)(jsx|tsx?|scss|less)\1(?=\s|>|$)/gi;
@@ -169,8 +237,24 @@ export function extractComments(source, options = {}) {
       else if (lang === 'cpp' && a !== undefined) i = after(s, i, ')' + a + '"');
       else if (lang === 'sql' && token[0] === '$') i = after(s, i, token);
       else if (token.startsWith('<<')) {
-        const word = match.slice(2).find(part => part !== undefined) ?? a;
-        pending.push({ word, indent: !!a, php: lang === 'php' });
+        if (php) pending.push({ word: a, indent: true, php: true });
+        else {
+          const [, modifier, single, double, bare] = match;
+          // A local value followed by <<word is a shift. For ambiguous method
+          // calls, index lowercase terminators once instead of searching per word.
+          if (!modifier && bare && /[\w)\]]$/.test(prefix(s, start))) {
+            let end = start;
+            while (/[ \t]/.test(s[end - 1] ?? '')) end--;
+            let begin = end;
+            while (/\w/.test(s[begin - 1] ?? '')) begin--;
+            if (rubyLocals.has(s.slice(begin, end))) continue;
+            if (/^[a-z_]/.test(bare)) {
+              rubyTerminators ??= new Map(Array.from(s.matchAll(/^\w+$/gm), row => [row[0], row.index]));
+              if ((rubyTerminators.get(bare) ?? -1) < i) continue;
+            }
+          }
+          pending.push({ word: single ?? double ?? bare, indent: modifier !== '' });
+        }
       } else if (lang === 'powershell' && token[0] === '@') {
         const close = matchAt(token === '@"' ? /^"@/gm : /^'@/gm, s, i);
         i = close ? close.index + 2 : s.length;
@@ -182,6 +266,7 @@ export function extractComments(source, options = {}) {
         }
         i++;
       } else if (token === '$/') i = after(s, i, '/$');
+      else if (token[0] === '~' && token.length === 5) i = quoted(s, i, token.slice(2), true);
       else if (token[0] === '%' || token[0] === '~' || token === '/') {
         const beforeToken = prefix(s, start);
         const operand = /(?:^$|[\r\n=(:,!&|?;~{\[<>]|\b(?:return|if|unless|while|when|until|yield))$/.test(beforeToken);
@@ -196,23 +281,23 @@ export function extractComments(source, options = {}) {
         if (token === "'" && mixed && /[&<]/.test(before)) continue;
         const triple = /^(java|kotlin|swift|scala|groovy|dart)$/.test(lang) && s.startsWith(token.repeat(3), start);
         const fence = triple ? token.repeat(3) : token;
-        const multi = fence.length > 1 || token === '`' || /^(ruby|sql|rust|lua|php|powershell)$/.test(lang);
+        const multi = fence.length > 1 || token === '`' || /^(ruby|sql|rust|lua|php|powershell|lisp)$/.test(lang);
         const raw = (lang === 'dart' && before === 'r') || (lang === 'go' && token === '`') ||
           (token[0] === "'" && /^(sql|toml|powershell)$/.test(lang)) ||
           (multi && /^(kotlin|scala|csharp)$/.test(lang));
         const escape = raw ? '' : lang === 'powershell' ? '`' : '\\';
-        i = quoted(s, start + fence.length, fence, multi, escape, lang === 'powershell');
+        const formatted = lang === 'python' && /\b(?:fr?|rf)$/i.test(s.slice(Math.max(0, start - 3), start));
+        i = formatted ? pythonString(s, i, fence) : quoted(s, i, fence, multi, escape, lang === 'powershell');
       } else if (lang === 'swift' && token[0] === '#') continue;
-      else if (/^(\/[/!*]|#|--|;|\*|\{-|<#)/.test(token)) {
+      else if (/^(\/[/!*]|#|--|;|\{-|<#)/.test(token)) {
         if (token === '--' && s.startsWith('<!', start - 2)) continue;
-        if (extended && token === '*') continue;
         if (mixed && !mixedBoundary(s, start, token)) continue;
         if (lang === 'hash' && /[$\{]/.test(before)) continue;
         i = comment(start, token);
       }
     }
   }
-  const ts = language === 'js' && /\.[cm]?ts$/i.test(filename);
+  const ts = language === 'js' && /\.[cm]?ts$/i.test(file);
   scan(source, ts ? 'ts' : language);
   return spans;
 }
@@ -227,19 +312,30 @@ function mixedBoundary(s, start, token) {
   if (start && !/\s/.test(s[start - 1])) return false;
   const rest = s.slice(start + token.length);
   const prev = prefix(s, start);
-  if (/^[;*]/.test(token)) return !prev || /[\r\n]$/.test(prev);
+  if (token[0] === ';') return !prev || /[\r\n]$/.test(prev);
   if (token === '/*') return !prev.endsWith('=') || !/^[ \t]*(?:[&#;|]|[\r\n]\s*#)/.test(rest);
   if (token === '--') return !/^[\w-]/.test(rest);
   if (token === '#') return !/^\w+[ \t]*[=;({.]/.test(rest);
   return token !== '//' || !/[\w)\]]$/.test(prev) || !/^[^\r\n/]*#/.test(rest);
 }
 
-function heredoc(s, offset, { word, indent, php, tabs }) {
+function heredoc(s, offset, { word, indent, php, tabs, join }) {
+  let partial = '';
   while (offset < s.length) {
     const row = matchAt(physicalRow, s, offset)[0];
     let value = row.replace(/[\r\n]+$/, '');
     if (indent) value = value.replace(tabs ? /^\t+/ : /^[ \t]+/, '');
     offset += row.length;
+    if (join) {
+      let end = value.length;
+      while (value[end - 1] === '\\') end--;
+      if ((value.length - end) % 2 && /[\r\n]$/.test(row)) {
+        partial += value.slice(0, -1);
+        continue;
+      }
+      value = partial + value;
+      partial = '';
+    }
     if (php && value.startsWith(word) && !/\w/.test(value[word.length] ?? '')) {
       return offset - row.trimStart().length + word.length;
     }
@@ -263,7 +359,7 @@ function shellWord(s, start) {
       });
     end = part.lastIndex;
   }
-  return { word, end };
+  return { word, end, join: !/['"\\]/.test(s.slice(start, end)) };
 }
 
 // Line-oriented syntaxes retain only the scalar, quote or substitution state that crosses a newline.
@@ -295,6 +391,7 @@ function rows(s, lang, comment) {
       block = null;
       let plain = indent > plainIndent, parent = plain ? plainIndent : indent;
       const mapping = /^ *(?:- +)*/.exec(line)[0].length;
+      let tagBoundary = -1;
       const first = /^---(?:\s|$)/.test(line) ? 3 : indent;
       for (let i = first; i < line.length; i++) {
         const ch = line[i], next = line[i + 1];
@@ -314,8 +411,17 @@ function rows(s, lang, comment) {
           plain = false;
         } else if (!plain && '[{'.includes(ch)) flow++;
         else if (!plain && '-?'.includes(ch) && (!next || /\s/.test(next))) parent = i;
-        else if (!plain && '!&'.includes(ch)) i += matchAt(/[!&](?:<[^>\s]*>|[^\s,[\]{}]*)/y, line, i)[0].length - 1;
-        else if (!plain && /["']/.test(ch)) quote = ch;
+        else if (!plain && '!&'.includes(ch)) {
+          // A failed verbatim tag probe covers the rest of this non-whitespace run.
+          if (ch === '!' && next === '<' && i >= tagBoundary) {
+            tagBoundary = matchAt(/[>\s]/g, line, i + 2)?.index ?? line.length;
+            if (line[tagBoundary] === '>') {
+              i = tagBoundary;
+              continue;
+            }
+          }
+          i += matchAt(/[!&][^\s,[\]{}]*/y, line, i)[0].length - 1;
+        } else if (!plain && /["']/.test(ch)) quote = ch;
         else if (!plain && !flow && '|>'.includes(ch)) {
           const width = Number(matchAt(/[|>][+-]?([1-9])?/y, line, i)[1]);
           block = { parent, width: width ? parent + width : null };
@@ -380,40 +486,74 @@ function regexEnd(s, start) {
   return s.length;
 }
 
-// In TSX a single <T> may introduce either a call signature or rendered text.
-function generic(s, start, typed, closes) {
-  const trivia = /\s+|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//y;
-  function next(pattern) {
-    while (matchAt(trivia, s, start)) start = trivia.lastIndex;
-    const match = matchAt(pattern, s, start);
-    if (match) start = pattern.lastIndex;
-    return match?.[0];
+// JSX text can contain arbitrarily many overlapping apparent comments. Build a
+// suffix table once so every speculative trivia skip is a single indexed read.
+function triviaEnds(s) {
+  const next = new Uint32Array(s.length + 1);
+  let lineEnd = s.length;
+  let blockEnd = -1;
+  next[s.length] = s.length;
+  for (let i = s.length - 1; i >= 0; i--) {
+    const ch = s[i];
+    if (ch === '\r' || ch === '\n') lineEnd = i;
+    // A closer must begin after both opener characters, including in /*/ sequences.
+    if (s.startsWith('*/', i + 2)) blockEnd = i + 2;
+    if (/\s/.test(ch)) next[i] = next[i + 1];
+    else if (ch === '/' && s[i + 1] === '/') next[i] = next[lineEnd];
+    else if (ch === '/' && s[i + 1] === '*' && blockEnd >= i + 2) next[i] = next[blockEnd + 2];
+    else next[i] = i;
   }
-  const name = next(/[\w$]+/y);
-  if (!name) return false;
-  const tail = next(/extends\b|[,=>]|[\w$]+/y);
-  if (tail === '>') return (typed || !(closes.get(name) >= start)) && next(/\(/y);
-  return name === 'const' && !!tail || /^(extends|,|=)$/.test(tail);
+  return next;
 }
 
-function script(s, lang, comment) {
+// A closing tag distinguishes rendered parentheses from a generic signature.
+function genericProbe(s) {
+  const closes = new Map();
+  for (const tag of s.matchAll(/<\/([\w$]+)\s*>/g)) closes.set(tag[1], tag.index);
+  let trivia;
+  return function generic(start, typed) {
+    function next(pattern) {
+      if (s[start] === '/' || /\s/.test(s[start] ?? '')) {
+        trivia ??= triviaEnds(s);
+        start = trivia[start];
+      }
+      const match = matchAt(pattern, s, start);
+      if (match) start = pattern.lastIndex;
+      return match?.[0];
+    }
+    const name = next(/[\w$]+/y);
+    if (!name) return false;
+    const tail = next(/extends\b|[,=>]|[\w$]+/y);
+    if (tail === '>') return (typed || (closes.get(name) ?? -1) < start) && next(/\(/y) === '(';
+    if (tail === 'extends') return !next(/=|\/?>/y);
+    return (name === 'const' && !!tail) || tail === ',' || tail === '=';
+  };
+}
+
+function script(s, lang, comment, base, extended) {
   const code = /\/\/|\/\*|=>|\.\.\.|\?\.|\+\+|--|\d+\.(?!\.)|[\p{ID_Continue}$]+|\S/gu;
   const modes = {
     code, template: /\\[\s\S]|`|\$\{/g, text: /<\/[\w.$:-]*\s*>|[<{]/g,
     tag: /\/\/|\/\*|=>|\/>|[<>"'`{]/g,
   };
-  const closes = new Map();
-  if (lang !== 'jsx' && lang !== 'ts') for (const m of s.matchAll(/<\/([\w$]+)\s*>/g)) closes.set(m[1], m.index);
-  // Synthetic tokens start with ':' so an identifier cannot impersonate a closed control head.
-  const stack = [], parens = [];
-  let mode = 'code', previous = ';', operand = true, depth = 0;
-  let fn, klass, constraint = 0, type, annotation, name, returnType;
+  const generic = lang === 'js' || lang === 'tsx' ? genericProbe(s) : null;
+  // Braces and substitutions resume their enclosing mode. Parentheses remember
+  // whether a closing head can precede a regex statement or completes a value.
+  const stack = [];
+  const parens = [];
+  let mode = 'code';
+  let previous = ';';
+  let operand = true;
+  let tagDepth = 0;
+  let pendingFunction, classParens, returnTypeDepth;
+  let constraintDepth = 0;
+  let typeDepth, annotation, declarationName;
   let i = 0, last = 0, match;
   while ((match = matchAt(modes[mode], s, i))) {
     let [token] = match;
     const start = match.index;
     i = start + token.length;
-    if (token.startsWith('//') || token === '/*' || start === 0 && s.startsWith('#!')) {
+    if (token.startsWith('//') || token === '/*' || base + start === 0 && s.startsWith('#!')) {
       i = comment(start, token === '#' ? '#!' : token);
       continue;
     }
@@ -426,32 +566,34 @@ function script(s, lang, comment) {
       mode = 'template';
       continue;
     }
-    if (mode === 'tag' && token === '<') depth++;
+    if (mode === 'tag' && token === '<') tagDepth++;
     else if (mode === 'tag' && token === '>') {
-      if (depth) depth--;
+      if (tagDepth) tagDepth--;
       else mode = 'text';
     } else if (token === '<' && (mode === 'text' || lang !== 'ts' && operand && /[a-z_$>]/i.test(s[i] ?? '') &&
-        (lang === 'jsx' || !generic(s, i, type != null || annotation, closes)))) {
+        !generic?.(i, typeDepth != null || annotation))) {
       stack.push(mode);
+      tagDepth = 0;
       mode = 'tag';
     } else if (token === '{' || token === '${') {
-      const body = !constraint && klass === parens.length;
-      const typed = returnType === stack.length && !/^[:|&<,]$/.test(previous);
-      if (body) klass = undefined;
-      if (typed) returnType = undefined;
+      const body = !constraintDepth && classParens === parens.length;
+      const typed = returnTypeDepth === stack.length && !/^[:|&<,]$/.test(previous);
+      if (body) classParens = undefined;
+      if (typed) returnTypeDepth = undefined;
       const block = mode === 'code' && (statement || typed || body);
       stack.push(block ? ':block' : mode);
       mode = 'code';
       previous = block ? ':block' : '{';
       operand = true;
     } else if (token === '}' || token === '`' || token === '/>' || token.startsWith('</')) {
+      if (token === '/>') tagDepth = 0;
       const parent = stack.pop();
       operand = parent === ':block';
       mode = operand ? 'code' : parent ?? 'code';
       previous = operand ? ':block' : 'value';
-      if (type === stack.length) type = undefined;
+      if (typeDepth === stack.length) typeDepth = undefined;
     } else if (token === '"' || token === "'") {
-      const attr = mode === 'tag' && !depth;
+      const attr = mode === 'tag' && !tagDepth;
       i = quoted(s, i, token, attr, attr ? '' : '\\');
       previous = 'value';
       operand = false;
@@ -461,35 +603,47 @@ function script(s, lang, comment) {
         token = 'value';
       }
       // A member named "return" or "if" is a value. A control head admits a statement.
-      if ((previous === '.' || previous === '?.') && /^[\p{ID_Start}$_]/u.test(token)) token = 'value';
-      if (type === stack.length && (token === ';' || newLine && !operand)) type = undefined;
+      if ((previous === '.' || previous === '?.' || previous === '#') && /^[\p{ID_Start}$_]/u.test(token)) token = 'value';
+      if (typeDepth === stack.length && (token === ';' || newLine && !operand)) typeDepth = undefined;
       if (/^(type|interface)$/.test(token) && (statement || newLine || previous === 'export') &&
-          matchAt(/\s+[\w$]/y, s, i)) type = stack.length;
-      annotation = token === ':' && (name || previous === ':declaration');
-      name = /^[\p{ID_Start}$_]/u.test(token) &&
+          matchAt(/\s+[\w$]/y, s, i)) typeDepth = stack.length;
+      annotation = token === ':' && (declarationName || previous === ':declaration');
+      declarationName = /^[\p{ID_Start}$_]/u.test(token) &&
         (/^(const|let|var)$/.test(previous) || parens.length && /^[,(]$/.test(previous));
-      if (token === ':' && previous === ':declaration') returnType = stack.length;
-      if (!constraint && /^[:,;]$/.test(token)) {
-        fn = undefined;
-        if (token !== ',') klass = undefined;
-        if (token === ';') returnType = undefined;
+      if (token === ':' && previous === ':declaration') returnTypeDepth = stack.length;
+      if (!constraintDepth && /^[:,;]$/.test(token)) {
+        pendingFunction = undefined;
+        if (token !== ',') classParens = undefined;
+        if (token === ';') returnTypeDepth = undefined;
       }
-      if ((fn || klass != null) && token === '<') constraint++;
-      if (constraint && token === '>') constraint--;
+      if ((pendingFunction || classParens != null) && token === '<') constraintDepth++;
+      if (constraintDepth && token === '>') constraintDepth--;
       const declaration = statement || newLine && !operand || /^(export|default|:asyncDecl|abstract|declare)$/.test(previous);
-      if (token === 'function') fn = declaration ? ':declaration' : ')';
-      if (token === 'class' && declaration) klass = parens.length;
+      if (token === 'function') pendingFunction = declaration ? ':declaration' : ')';
+      if (token === 'class' && declaration) classParens = parens.length;
       if (token === 'async' && declaration) token = ':asyncDecl';
       if (token === '(') {
-        const control = /^(if|while|for|with|catch|switch)$/.test(previous);
-        parens.push(constraint ? ')' : fn ?? (control ? ':control' : ')'));
-        if (!constraint) fn = undefined;
+        const control = /^(if|while|with|catch|switch)$/.test(previous);
+        const head = previous === 'for' ? ':for' : control ? ':control' : ')';
+        parens.push(constraintDepth ? ')' : pendingFunction ?? head);
+        if (!constraintDepth) pendingFunction = undefined;
       }
-      if (token === ')') token = parens.pop() ?? ')';
+      if (token === ')') {
+        const head = parens.pop();
+        token = head === ':for' ? ':control' : head ?? ')';
+      }
+      if (token === 'of') {
+        const binding = /^(const|let|var)$/.test(previous);
+        const separator = parens.at(-1) === ':for' && !operand && !binding;
+        // Extended scanning also accepts an isolated 'of /pattern/.method' loop fragment.
+        const fragment = extended && statement && matchAt(/[ \t]*\/[^/\r\n]+\/\.[a-z]/iy, s, i);
+        if (separator || fragment) token = ':of';
+      }
+      if (parens.at(-1) === ':for' && (token === ';' || token === ':of')) parens[parens.length - 1] = ':control';
       const postfix = token === '!' && !newLine && !operand;
-      const typeEnd = type === stack.length && (token === '>' || token === 'void');
+      const typeEnd = typeDepth === stack.length && (token === '>' || token === 'void');
       operand = !postfix && !typeEnd &&
-        /^(:control|return|throw|case|typeof|void|delete|yield|await|default|else|do|in|instanceof|of|=>|\.\.\.|[([?;=:,!&|+*/%<>~^-])$/.test(token);
+        /^(:control|return|throw|case|typeof|void|delete|yield|await|default|else|do|in|instanceof|:of|=>|\.\.\.|[([?;=:,!&|+*/%<>~^-])$/.test(token);
       previous = previous === 'for' && token === 'await' ? 'for' : token;
     }
   }
