@@ -81,6 +81,6 @@ HTML scans markup comments and skips script, style, textarea and CDATA contents.
 
 Run `npm ci && npm test`. The suite covers direct spans, cases adapted from [OFIDD](https://github.com/CNJ-Devs/ofidd/tree/61a1555/tests/hygiene), Acorn differential checks and 100 KiB+ stress inputs. Scaling tests compare fourfold input growth and use repeated runs to reduce timing noise. Acorn is a development dependency only.
 
-At this revision `wc -lc src/*.mjs` reports **857 lines, 38,233 bytes**. On an Apple M4 Pro running Node 22.20.0, scanning Acorn 8.19.2's ESM file (236,458 bytes, 1,005 comments) took a median **12.89 ms**, or **18.3 MB/s**. This measures only `extractComments(source, { language: 'js' })` on the in-memory UTF-8 source, with 10 warm-ups followed by 51 timed calls. Throughput depends on the language, comment density and host.
+At this revision `wc -lc src/*.mjs` reports **885 lines, 39,516 bytes**. On an Apple M4 Pro running Node 22.20.0, scanning Acorn 8.19.2's ESM file (236,458 bytes, 1,005 comments) took a median **11.71 ms**, or **20.2 MB/s**. This measures only `extractComments(source, { language: 'js' })` on the in-memory UTF-8 source, with 10 warm-ups followed by 51 timed calls. Throughput depends on the language, comment density and host.
 
 [MIT](LICENSE)

@@ -2188,3 +2188,34 @@ extended('fragment.js', "of /(')/.test('text'); «// real»");
 for (const expression of ['echo true', 'print false', 'return null']) {
   native('literal.php', expression + ' «# <?php fake»', '; «// real»');
 }
+
+// Signature lookahead must distinguish postfix assertions and member values from regex prefixes.
+for (const value of ['n!', 'fn()!', 'arr[0]!', 'n!!', '$return', 'obj.«/* note */»return', 'obj. «/* note */» return']) {
+  native('division.tsx', 'const f = <T extends unknown>(r = ' + value + ' / 2) => r; «// real»',
+    'const v = <T></T>; «// end»', '«// tail»');
+}
+native('division.tsx', 'const f = <T extends unknown>(r = fn()! / 2) => <T>ok</T>; «// real»');
+native('division.tsx', 'const f = <T extends unknown>(r = total «// ratio:»',
+  '  / count) => 1; «// first»', 'const v = <T>// rendered</T>; «// last»');
+native('pattern.tsx', 'const f = <T extends unknown>(u = "https://example.com", r = /[}]/) => r; «// first»',
+  'const v = <T></T>; «// last»');
+native('pattern.tsx', 'const f = <T extends unknown>(r = () => { return !/[}]/.test(x) }) => r; «// first»',
+  'const v = <T></T>; «// last»');
+for (const prose of ['Visit https://example.com to print "hello"', 'We include "header" #1',
+  'Please include 1 link https://example.com', 'Please return (1) to https://example.com']) {
+  native('prose.php', prose + ' <?php «// real »?> // outside');
+}
+native('prose.php', 'Don\'t include "a" <?php «// real »?> it\'s done');
+native('fragment.php', "else echo'hi <?php // hidden ?>'; «// real»");
+native('pattern.tsx', 'const z = <T>// label</T>; const f = <T extends unknown>(r = /[}]/) => 1; «// real»',
+  'const v = <T></T>; «// end»');
+for (const expression of ['!/[}]/.test(x)', '(() => { return /[}]/ })()', '«/* note */» /[}]/']) {
+  native('pattern.tsx', 'const z = <T>// label</T>; const f = <T extends unknown>(r = ' + expression + ') => 1; «// first»',
+    'const v = <T>// rendered</T>; «// last»');
+}
+native('division.tsx', 'const f = <T extends unknown>(u = "https://example.com", r = total «// ratio:»',
+  '  / count) => 1; «// first»', 'const v = <T>// rendered</T>; «// last»');
+native('pattern.tsx', "const f = <T extends unknown>(r = «/* quote: ' */» /[}]/) => 1; «// first»",
+  'const v = <T>// rendered</T>; «// last»');
+native('pattern.tsx', '«// /*»', 'const f = <T extends unknown>(r = /[}]/) => 1; «// first»',
+  'const v = <T></T>; «/* last */»');

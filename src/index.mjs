@@ -168,7 +168,7 @@ function firstPhpTag(s) {
   // apply the prose exceptions for contractions, URLs and hashes otherwise.
   const head = s.slice(0, tag);
   const statement = /(?:^|[;{})])\s*\$[a-z_\x80-\xff]/i.test(head) ||
-    /\b(?:echo|print|return|include|require)\b\s*(?:["'\x60$(\d]|(?:true|false|null)\b)/i.test(head);
+    /(?:^|[;{})]|\belse\b)\s*(?:echo|print|return|include|require)\b\s*(?:["'\x60$(\d]|(?:true|false|null)\b)/i.test(head);
   const html = /<!--|<[a-z!][\w:.-]*(?=\/?>|\s+[\w:@-])/;
   const tokens = new RegExp(languages.php[1].source + '|' + html.source, 'gi');
   let i = 0, match;
@@ -632,6 +632,41 @@ function triviaEnds(s) {
   return next;
 }
 
+// Carry the token before each run of trivia to its end. The first token
+// wins over punctuation inside a comment. Still inspect apparent line comments
+// because rendered JSX text can precede another signature on the same line.
+function signatureRegexStarts(s, trivia) {
+  const starts = new Uint8Array(s.length);
+  const keyword = /^(return|throw|case|typeof|void|delete|yield|await|else|do|in|instanceof|of)$/;
+  const operand = /^(?:=>|return|[=({\[,!?:;])$/;
+  const tokens = /=>|[\p{ID_Continue}$]+|\S/gu;
+  const before = new Map();
+  let resume = trivia[0];
+  let previous = '', match;
+  while ((match = tokens.exec(s))) {
+    const [token] = match;
+    // A quote or nested opener in a comment cannot extend its boundary.
+    const inTrivia = match.index < resume;
+    if (before.has(match.index)) {
+      previous = before.get(match.index);
+      before.delete(match.index);
+    }
+    if (operand.test(previous)) {
+      if (token === '/' && trivia[match.index] === match.index) {
+        starts[match.index] = 1;
+        if (!inTrivia) tokens.lastIndex = regexEnd(s, match.index);
+      } else if (!inTrivia && /["'\x60]/.test(token)) tokens.lastIndex = quoted(s, tokens.lastIndex, token);
+    }
+    const member = previous === '.' || previous === '#';
+    const postfix = token === '!' && /[\p{ID_Continue}$)\]}"'\x60]$/u.test(previous) && !keyword.test(previous);
+    previous = postfix || (member && keyword.test(token)) ? 'value' : token;
+    const next = trivia[tokens.lastIndex];
+    if (!inTrivia) resume = next;
+    if (next > tokens.lastIndex && next <= resume && !before.has(next)) before.set(next, previous);
+  }
+  return starts;
+}
+
 // Every position can start a probe, including positions after rendered JSX
 // quotes or slashes. Work backwards, jumping over each balanced group once.
 function signatureEnds(s, trivia) {
@@ -640,14 +675,7 @@ function signatureEnds(s, trivia) {
   const arrow = new Uint8Array(s.length + 1);
   const lineComment = new Uint8Array(s.length + 1);
   const quotes = {};
-  // Mark operand positions after trivia so a comment between '=' and a
-  // regex cannot turn the regex into division (or the reverse).
-  const regexStarts = new Uint8Array(s.length);
-  for (const match of s.matchAll(/=>|\breturn\b|[=({\[,!?:;]/g)) {
-    if (match[0] === 'return' && /[.#]$/.test(prefix(s, match.index))) continue;
-    const operand = trivia[match.index + match[0].length];
-    if (s[operand] === '/') regexStarts[operand] = 1;
-  }
+  const regexStarts = signatureRegexStarts(s, trivia);
   let literalEnd = 0, classEnd = 0;
   close[s.length] = group[s.length] = s.length;
   for (let i = s.length - 1; i >= 0; i--) {
