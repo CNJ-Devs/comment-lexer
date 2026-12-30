@@ -152,14 +152,14 @@ export function extractComments(source, options = {}) {
         const tag = matchAt(/(?:[^<>"']|"[^"]*"|'[^']*')*>/y, s, i);
         if (!tag) continue;
         i += tag[0].length;
-        if (lang === 'html' || !/^<(script|style)$/i.test(token) || tag[0].endsWith('/>')) continue;
+        if (!/^<(script|style)$/i.test(token) || tag[0].endsWith('/>')) continue;
         const scriptTag = token.toLowerCase() === '<script';
         const end = matchAt(scriptTag ? /<\/script\s*>/gi : /<\/style\s*>/gi, s, i);
         const attrs = /"[^"]*"|'[^']*'|(?<!\S)lang\s*=\s*(['"]?)(jsx|tsx?|scss|less)\1(?=\s|>|$)/gi;
         const dialect = [...tag[0].matchAll(attrs)].find(m => m[2])?.[2].toLowerCase();
         const inner = scriptTag ? (/^(jsx|tsx?)$/.test(dialect) ? dialect : 'js')
           : (/^(scss|less)$/.test(dialect) ? 'scss' : 'css');
-        scan(s.slice(i, end?.index), inner, base + i);
+        if (lang !== 'html') scan(s.slice(i, end?.index), inner, base + i);
         i = end ? end.index + end[0].length : s.length;
       } else if (lang === 'lua' && a !== undefined) {
         const close = ']' + a + ']';
@@ -228,7 +228,7 @@ function mixedBoundary(s, start, token) {
   const rest = s.slice(start + token.length);
   const prev = prefix(s, start);
   if (/^[;*]/.test(token)) return !prev || /[\r\n]$/.test(prev);
-  if (token === '/*') return !prev.endsWith('=') || !/^[ \t]*(?:[&#;|]|[\r\n]+\s*#)/.test(rest);
+  if (token === '/*') return !prev.endsWith('=') || !/^[ \t]*(?:[&#;|]|[\r\n]\s*#)/.test(rest);
   if (token === '--') return !/^[\w-]/.test(rest);
   if (token === '#') return !/^\w+[ \t]*[=;({.]/.test(rest);
   return token !== '//' || !/[\w)\]]$/.test(prev) || !/^[^\r\n/]*#/.test(rest);

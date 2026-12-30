@@ -3,6 +3,7 @@ import test from 'node:test';
 import { extractComments } from 'comment-lexer';
 
 const cases = [
+  ['unknown', '= /*' + '\n'.repeat(110000) + 'x', '// end', 1],
   ['js', 'const re = /[' + '\\]'.repeat(60000) + ']/;', '// end'],
   ['js', '/['.repeat(55000), '// end'],
   ['js', '/*x*/'.repeat(22000), '// end', 22000],
@@ -23,8 +24,9 @@ for (const [language, payload, tail, count = 0] of cases) {
   test(language + ' stress ' + JSON.stringify(payload.slice(0, 15)), () => {
     const source = payload + '\n' + tail;
     assert(source.length > 102400);
+    const options = language === 'unknown' ? { fallback: 'mixed' } : { language };
     const start = performance.now();
-    const spans = extractComments(source, { language });
+    const spans = extractComments(source, options);
     const elapsed = performance.now() - start;
     assert.equal(spans.length, count + 1);
     assert.equal(spans.at(-1).raw, tail);

@@ -2023,3 +2023,7 @@ native('x.ts', 'const a = <string>value; «// cast»', 'const b = <Array<number>
 native('x.rb', 'puts <<A, <<~B «# head»', '# hidden', 'A', '# hidden', ' B', '«# done»');
 native('x.sh', "cat <<$'\\u0045OF'", '# ignored', 'EOF', '«# done»');
 native('x.vue', '<script lang=ts>const a = <string>b; «// ok»</script>');
+native('raw.html', '<script>const s = "<!-- hidden -->";</script>«<!-- real -->»',
+  '<STYLE>.x { content: "<!-- hidden -->" }</STYLE>«<!-- after -->»');
+native('raw.vue raw.svelte', '<script>const s = "<!-- hidden -->"; «// real»</script>«<!-- real -->»',
+  '<style>.x { content: "<!-- hidden -->" } «/* css */»</style>');

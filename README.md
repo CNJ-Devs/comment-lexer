@@ -73,12 +73,12 @@ Two related tools have different output contracts. This comparison uses their pu
 
 Makefile (including GNUmakefile and BSDmakefile), Dockerfile, Containerfile and .env select `hash`. Gemfile and Rakefile select `ruby`. Known extensions take precedence over these names and their dotted variants. The JSONC exceptions are `tsconfig*.json`, `jsconfig*.json`, `.vscode/*.json` and `.devcontainer/devcontainer.json`.
 
-HTML scans markup comments. Vue and Svelte also scan script and style sections using their `lang` attributes. This is a lexer. Ambiguous slash expressions, JSX versus generics, dialect-specific interpolation and malformed input use heuristics. It does not validate syntax or evaluate preprocessing directives.
+HTML scans markup comments and skips script and style contents. Vue and Svelte also scan script and style sections using their `lang` attributes. This is a lexer. Ambiguous slash expressions, JSX versus generics, dialect-specific interpolation and malformed input use heuristics. It does not validate syntax or evaluate preprocessing directives.
 
 ## Verification and size
 
 Run `npm ci && npm test`. The suite covers direct spans, cases adapted from [OFIDD](https://github.com/CNJ-Devs/ofidd/tree/61a1555/tests/hygiene), Acorn differential checks and 100 KiB+ stress inputs. Acorn is a development dependency only.
 
-At this revision `wc -lc src/*.mjs` reports **496 lines, 23,546 bytes**. On an Apple M4 Pro running Node 22.20.0, scanning Acorn 8.19.2's ESM file (236,458 bytes, 1,005 comments) took a median **17.05 ms**, or **13.9 MB/s**. This measures only `extractComments(source, { language: 'js' })` on the in-memory UTF-8 source, with 10 warm-ups followed by 51 timed calls. Throughput depends on the language, comment density and host.
+At this revision `wc -lc src/*.mjs` reports **496 lines, 23,547 bytes**. On an Apple M4 Pro running Node 22.20.0, scanning Acorn 8.19.2's ESM file (236,458 bytes, 1,005 comments) took a median **12.74 ms**, or **18.6 MB/s**. This measures only `extractComments(source, { language: 'js' })` on the in-memory UTF-8 source, with 10 warm-ups followed by 51 timed calls. Throughput depends on the language, comment density and host.
 
 [MIT](LICENSE)
