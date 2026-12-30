@@ -37,7 +37,7 @@ The `js` family uses a TypeScript filename to distinguish angle casts from JSX. 
 
 Unknown or missing languages return `[]`. Set `fallback: 'mixed'` to try common delimiters at conservative boundaries in unrecognized files. This mode skips common URLs, globs and operators and recovers unclosed C and HTML blocks at EOL. Strict JSON always returns `[]`.
 
-For tools that accept additional comment forms, `extended: true` enables `//` in CSS (including component styles), C blocks in Lua and Haskell, and EOL recovery for unmatched C and HTML openers. It also recognizes isolated `of /pattern/.method` loop fragments. A leading `*` by itself never opens a mixed-mode comment.
+For tools that accept additional comment forms, `extended: true` enables `//` in CSS (including component styles), C blocks in Lua and Haskell, and EOL recovery for unmatched C and HTML openers. It also recognizes isolated `of /pattern/.method(...)` loop fragments. A leading `*` by itself never opens a mixed-mode comment.
 
 ## Where boundaries matter
 
@@ -75,12 +75,12 @@ Two related tools have different output contracts. This comparison uses their pu
 
 Makefile (including GNUmakefile and BSDmakefile), Dockerfile, Containerfile and .env select `hash`. Gemfile and Rakefile select `ruby`. Known extensions take precedence over these names and their dotted variants. The JSONC exceptions are `tsconfig*.json`, `jsconfig*.json`, `.vscode/*.json` and `.devcontainer/devcontainer.json`.
 
-HTML scans markup comments and skips script, style, textarea and CDATA contents. Vue and Svelte also scan script and style sections using their `lang` attributes. PHP scans tagged regions in markup. In PHP fragments, opening tags inside ordinary quoted strings or comments stay literal, and `?>` leaves line comments intact. Python f-string replacement fields can reuse the outer quotes and contain comments. This is a lexer. Ambiguous slash expressions, JSX versus generics, dialect-specific interpolation and malformed input use heuristics. It does not validate syntax or evaluate preprocessing directives.
+HTML scans markup comments and skips script, style, textarea and CDATA contents. Vue and Svelte also scan script and style sections using their `lang` attributes. PHP scans tagged regions in markup, including tags inside HTML attributes. It uses lexical cues to distinguish PHP fragments from prose. In recognized fragments, quoted strings, heredocs and comments can contain literal opening tags. Python f-string replacement fields can contain nested f-strings and comments. This is a lexer. Ambiguous slash expressions, JSX versus generics, dialect-specific interpolation and malformed input use heuristics. It does not validate syntax or evaluate preprocessing directives.
 
 ## Verification and size
 
 Run `npm ci && npm test`. The suite covers direct spans, cases adapted from [OFIDD](https://github.com/CNJ-Devs/ofidd/tree/61a1555/tests/hygiene), Acorn differential checks and 100 KiB+ stress inputs. Scaling tests compare fourfold input growth and use repeated runs to reduce timing noise. Acorn is a development dependency only.
 
-At this revision `wc -lc src/*.mjs` reports **711 lines, 31,906 bytes**. On an Apple M4 Pro running Node 22.20.0, scanning Acorn 8.19.2's ESM file (236,458 bytes, 1,005 comments) took a median **15.15 ms**, or **15.6 MB/s**. This measures only `extractComments(source, { language: 'js' })` on the in-memory UTF-8 source, with 10 warm-ups followed by 51 timed calls. Throughput depends on the language, comment density and host.
+At this revision `wc -lc src/*.mjs` reports **822 lines, 36,328 bytes**. On an Apple M4 Pro running Node 22.20.0, scanning Acorn 8.19.2's ESM file (236,458 bytes, 1,005 comments) took a median **13.25 ms**, or **17.8 MB/s**. This measures only `extractComments(source, { language: 'js' })` on the in-memory UTF-8 source, with 10 warm-ups followed by 51 timed calls. Throughput depends on the language, comment density and host.
 
 [MIT](LICENSE)

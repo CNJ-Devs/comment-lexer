@@ -2072,7 +2072,7 @@ native('boolean.js boolean.jsx boolean.tsx', 'const x = <X extends disabled>// r
 native('locals.rb', 'obj.puts = 1', 'puts <<EOF', '# hidden', 'EOF', '«# real»');
 native('locals.rb', 'x, y = 1, 2', 'x <<y', '«# real»', 'y');
 native('join.sh', 'cat <<-EOF', 'EO\\', '\tF', '# hidden', 'EOF', '«# real»');
-native('join.sh', 'cat <<-EOF', '\\', '\tEOF', '# hidden', '\tEOF', '«# real»');
+native('join.sh', 'cat <<-EOF', '\\', '\tEOF', '«# real»');
 native('regions.php', 'Welcome "guest" <?php «// real »?> // outside');
 native('same-name.tsx', 'const id = <T extends unknown>(x: T) => x; «// real»',
   'const view = <T extends disabled title="attr">// rendered</T>; «// after»');
@@ -2083,3 +2083,71 @@ native('args.rb', 'foo(puts, x, y = 1)', 'puts <<EOF', '# hidden', 'EOF', '«# r
 native('label.js label.jsx label.tsx', 'const x = <X extends disabled>(label) // rendered</X>; «// real»');
 native('return.tsx', 'const f = <T extends unknown>(x: T): T => x; «// first»',
   'const view = <T>// text</T>; «// last»');
+
+// Markup before a PHP island is text, even when it resembles PHP syntax.
+for (const prefix of ["Don't forget ", "Don't forget\n", "It's ", "Don't <p>hi</p> ",
+  'See https://example.com ', 'Item #1 ', '#1 ', 'Paths: src/*\n', 'Unfinished "quote ']) {
+  native('prose.php', prefix + '<?php «// real »?> // outside');
+}
+native('attribute.php', '<input value="<?php «// real »?>">');
+native('fragment.php', "$s = <<<'HTML'", '<p>hi</p>', 'HTML;', 'echo "<?php "; «// real»');
+native('fragment.php', 'if ($a <MAX) echo "<?php "; «// real»');
+native('fragment.php', '$s = <<<TEXT', '<?php // hidden', 'TEXT; «// real»');
+
+// A later matching JSX tag must not change a generic arrow's interpretation.
+for (const signature of [
+  '<T extends unknown = any>(x: T)',
+  '<T extends keyof U>(x: T)',
+  '<T extends readonly string[]>(x: T)',
+  '<T extends typeof value>(x: T)',
+  '<T extends unknown>(cb: (x: T) => void)',
+  '<T extends unknown>(x: T = init())',
+  '<T extends unknown>(x: T): { a: T; b: T }',
+  '<T extends unknown>(x: T): (arg: T) => void',
+  '<T extends Record<string, Array<number>>>(x: T = init(")"))',
+]) {
+  native('constraints.tsx', 'const f = ' + signature + ' => x; «// first»',
+    'const view = <T>// rendered</T>; «// last»');
+}
+for (const attrs of ['data-testid="1"', 'aria-hidden', 'disabled {...props}', 'disabled title="a"']) {
+  native('attributes.tsx attributes.js', 'const x = <X extends ' + attrs + '>// rendered</X>; «// real»',
+    'const y = <X extends ' + attrs + '>(a) => a // rendered</X>; «// end»');
+}
+native('self.tsx self.js', 'const x = <X extends disabled title="line1', '// not comment', 'line2" />; «// real»');
+native('text.tsx text.js', 'const x = <X extends disabled>// rendered', '(a) => a;', '</X>; «// real»');
+
+native('nested.py', 's = f"{f"{row["#key"]}"}" «# real»');
+native('nested.py', "s = f\"{f'{d['#k']}'}\" «# real»");
+native('nested.py', 's = f"{f\'{x «# inner»', '}\'}" «# real»');
+native('nested.py', 's = F"{Rf"{row["#key"]}"}" «# real»');
+native('nested.py', 's = f"{Fr\'\'\'{row["#key"]}\'\'\'}" «# real»');
+native('format.py', 's = rf"{1:\\}" «# real»', 's = f"{1:\\}" «# real»');
+
+for (const expr of ['cond ? a : x = 1', 'foo(bar: x = 1)', '{ a: x = 1 }', 'x, obj.y = 1, 2']) {
+  native('local.rb', expr, 'x <<y', '«# real»', 'y');
+}
+native('receiver.rb', 'x, y = 1, 2', 'obj.x <<EOF', '# hidden', 'EOF', '«# real»');
+native('receiver.rb', 'x = 1', 'obj::x <<EOF', '# hidden', 'EOF', '«# real»');
+native('receiver.rb', 'x, obj.y = 1, 2', 'y <<EOF', '# hidden', 'EOF', '«# real»');
+
+for (const expr of ['const of = 12; of / 2 + load("src/.env");', 'of / 2, load("src/.env");',
+  'of / foo("a/.b");', 'of / foo("a/.bar(x)");']) {
+  extended('division.js', expr + ' «// real»');
+}
+extended('division.js', '{', '  of / 2 + load("src/.env") «// real»', '}');
+extended('fragment.js', "of /'{2}/.test(x); «// real»", "of /['/]/.exec(x); «// next»");
+native('join.sh', 'cat <<-EOF', '\tEO\\', 'F', '«# real»');
+native('join.sh', 'cat <<-EOF', 'EO\\\r\n\tF', '# hidden', 'EOF', '«# real»');
+native('inline.tsx', 'const z = <T>// label</T>; const f = <T extends unknown>(x:T) => x; «// real»');
+native('args.rb', 'foo(puts, obj.y = 1)', 'puts <<EOF', '# hidden', 'EOF', '«# real»');
+native('fragment.php', 'namespace Foo; echo "<?php "; «// real»');
+native('fragment.php', 'final class A { const TAG = "<?php "; } «// real»');
+native('attribute.php', '"See" <input value="<?php «// real »?>">');
+native('constraints.tsx', 'const f = <T extends -1>(x: T) => x; «// real»');
+native('constraints.tsx', 'const f = <T extends unknown>(x: T = a > b) => x; «// real»',
+  'const view = <T>// hidden</T>; «// end»');
+native('attributes.tsx', 'const z = <X extends a b c="abc">(a) => a // hidden</X>; «// real»');
+extended('fragment.js', "of /a'b/.test(x); «// real»");
+native('fragment.php', "echo'foo <?php '; «// real»");
+native('fragment.php', 'echo 1 «# <?php example»', '; «// real»');
+native('fragment.php', '$value = 1 «# <?php example»', '; «// real»');

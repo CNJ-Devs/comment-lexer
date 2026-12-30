@@ -112,47 +112,79 @@ function nestedEnds(s, open, close) {
   return top;
 }
 
-// Replacement fields can reuse the outer quotes in Python 3.12. Format
-// specs are literal text (e.g. #x), but can contain fields of their own.
-function pythonString(s, i, fence, comment) {
-  const stack = [];
-  while (i < s.length) {
+function pythonPrefix(s, start) {
+  return /\b(?:fr?|rf)$/i.exec(s.slice(Math.max(0, start - 3), start))?.[0];
+}
+
+// Keep nested f-strings on the same stack as replacement fields. A format
+// spec is literal text (e.g. #x), but can contain fields of its own.
+function pythonString(s, i, fence, prefix, comment) {
+  const stack = [{ fence, raw: /r/i.test(prefix) }];
+  while (i < s.length && stack.length) {
     const context = stack.at(-1);
-    if (!context && s.startsWith(fence, i)) return i + fence.length;
+    if (context.fence && s.startsWith(context.fence, i)) {
+      i += context.fence.length;
+      stack.pop();
+      continue;
+    }
     const ch = s[i++];
     if (ch === '\\') {
-      if (s[i] !== '{') i += s.startsWith('\r\n', i) ? 2 : 1;
-    } else if (!context || context === 'format') {
-      if (!context && ch === '{' && s[i] === '{') i++;
+      if (s[i] === '{' || context === 'format' && s[i] === '}') continue;
+      const named = context.fence && !context.raw && matchAt(/N\{[\w -]+\}/y, s, i);
+      i += named ? named[0].length : s.startsWith('\r\n', i) ? 2 : 1;
+    } else if (context.fence || context === 'format') {
+      if (context.fence && ch === '{' && s[i] === '{') i++;
       else if (ch === '{') stack.push('field');
-      else if (context && ch === '}') stack.pop();
-      else if (!context && fence.length === 1 && /[\r\n]/.test(ch)) break;
+      else if (context === 'format' && ch === '}') stack.pop();
+      else if (context.fence?.length === 1 && /[\r\n]/.test(ch)) stack.pop();
     } else if (context === 'field' && ch === ':') stack[stack.length - 1] = 'format';
     else if ('({['.includes(ch)) stack.push(ch);
     else if (')}]'.includes(ch)) stack.pop();
     else if (ch === '#') i = comment(i - 1, '#');
     else if (/["']/.test(ch)) {
-      const triple = s.startsWith(ch + ch, i);
-      i = triple ? quoted(s, i + 2, ch.repeat(3), true) : quoted(s, i, ch);
+      const nested = pythonPrefix(s, i - 1);
+      const delimiter = s.startsWith(ch + ch, i) ? ch.repeat(3) : ch;
+      i += delimiter.length - 1;
+      if (nested) stack.push({ fence: delimiter, raw: /r/i.test(nested) });
+      else i = quoted(s, i, delimiter, delimiter.length === 3);
     }
   }
   return i;
 }
 
-// A PHP fragment can mention opening tags in strings or comments. Markup
-// before the first tag, on the other hand, can contain arbitrary punctuation.
+// A tag in a quoted HTML attribute still starts PHP. A tag in a PHP
+// literal does not. Skip completed literals while looking for markup.
 function firstPhpTag(s) {
-  if (!s.includes('<?')) return -1;
+  let tag = s.indexOf('<?');
+  if (tag < 1) return tag;
+  // PHP statements allow both echo'...' and trailing # comments. Only
+  // apply the prose exceptions for contractions, URLs and hashes otherwise.
+  const statement = /(?:^|[;{}])\s*(?:\$\w|(?:echo|print|return|include|require)\b)/i.test(s.slice(0, tag));
+  const html = /<[a-z!][\w:.-]*(?=\/?>|\s+[\w:@-])/;
+  const tokens = new RegExp(languages.php[1].source + '|' + html.source, 'gi');
   let i = 0, match;
-  while ((match = matchAt(/<\?|<[a-z!]|["'\x60]|\/\/|\/\*|#(?!\[)/gi, s, i))) {
-    const [token] = match;
+  while (tag >= 0 && (match = matchAt(tokens, s, i)) && match.index < tag) {
+    const [token, word] = match;
     i = match.index + token.length;
-    if (token[0] === '<') return s.indexOf('<?', match.index);
-    if (token === '/*') i = after(s, i, '*/');
-    else if (token === '//' || token === '#') i = matchAt(/[\r\n]/g, s, i)?.index ?? s.length;
-    else i = quoted(s, i, token, true);
+    const before = s[match.index - 1] ?? '';
+    if (word) i = heredoc(s, i, { word, indent: true, php: true });
+    else if (token[0] === '<') return tag;
+    else if (token === '/*') {
+      const close = s.indexOf('*/', i);
+      if (close < 0) return tag;
+      i = close + 2;
+    } else if (token[0] === '/' || token === '#') {
+      const proseHash = token === '#' && (/\d/.test(s[i]) || /\w$/.test(prefix(s, match.index)));
+      if (!statement && (before === ':' || proseHash)) continue;
+      i = matchAt(/[\r\n]/g, s, i)?.index ?? s.length;
+    } else if (/["'\x60]/.test(token)) {
+      if (!statement && token === "'" && /\w/.test(before) && /\w/.test(s[i])) continue;
+      i = quoted(s, i, token, true);
+      if (s[i - 1] !== token) return tag;
+    }
+    if (i > tag) tag = s.indexOf('<?', i);
   }
-  return -1;
+  return tag;
 }
 
 export function extractComments(source, options) {
@@ -267,7 +299,8 @@ export function extractComments(source, options) {
           // A local value followed by <<word is a shift. For ambiguous method
           // calls, index lowercase terminators once instead of searching per word.
           if (!modifier && bare && /[\w)\]]$/.test(prefix(s, start))) {
-            if (rubyLocals.has(previousWord(s, start).word)) continue;
+            const { word, member } = previousWord(s, start);
+            if (!member && rubyLocals.has(word)) continue;
             if (/^[a-z_]/.test(bare)) {
               rubyTerminators ??= new Map(Array.from(s.matchAll(/^\w+$/gm), row => [row[0], row.index]));
               if ((rubyTerminators.get(bare) ?? -1) < i) continue;
@@ -306,8 +339,9 @@ export function extractComments(source, options) {
           (token[0] === "'" && /^(sql|toml|powershell)$/.test(lang)) ||
           (multi && /^(kotlin|scala|csharp)$/.test(lang));
         const escape = raw ? '' : lang === 'powershell' ? '`' : '\\';
-        const formatted = lang === 'python' && /\b(?:fr?|rf)$/i.test(s.slice(Math.max(0, start - 3), start));
-        i = formatted ? pythonString(s, i, fence, comment) : quoted(s, i, fence, multi, escape, lang === 'powershell');
+        const formatted = lang === 'python' && pythonPrefix(s, start);
+        i = formatted ? pythonString(s, i, fence, formatted, comment)
+          : quoted(s, i, fence, multi, escape, lang === 'powershell');
       } else if (lang === 'swift' && token[0] === '#') continue;
       else if (/^(\/[/!*]|#|--|;|\{-|<#)/.test(token)) {
         if (token === '--' && s.startsWith('<!', start - 2)) continue;
@@ -331,17 +365,28 @@ function previousWord(s, offset) {
   const end = skipSpaceLeft(s, offset);
   let start = end;
   while (start && /\w/.test(s[start - 1])) start--;
-  return { word: s.slice(start, end), start };
+  const before = skipSpaceLeft(s, start);
+  const member = s[before - 1] === '.' || s.endsWith('::', before);
+  return { word: s.slice(start, end), before, member };
 }
 
 // Walk a simple parallel assignment backwards from the name before '='.
 function registerLocals(s, offset, locals) {
   const names = [];
+  const last = offset;
   while (offset > 0) {
-    const { word, start } = previousWord(s, offset);
-    const before = skipSpaceLeft(s, start) - 1;
-    if (!/^[a-z_]/.test(word) || /[.:@$]/.test(s[before] ?? '')) break;
-    names.push(word);
+    let target = previousWord(s, offset);
+    if (!target.word) break;
+    if (!target.member && /^[a-z_]/.test(target.word) && !/[@$]/.test(s[target.before - 1] ?? '')) {
+      // In a call like f(a, b = 1), only b is assigned.
+      if (offset === last) locals.add(target.word);
+      names.push(target.word);
+    }
+    while (target.member) {
+      const width = s[target.before - 1] === '.' ? 1 : 2;
+      target = previousWord(s, target.before - width);
+    }
+    const before = target.before - 1;
     if (before < 0 || /[;\r\n]/.test(s[before])) {
       for (const name of names) locals.add(name);
       return;
@@ -349,8 +394,6 @@ function registerLocals(s, offset, locals) {
     if (s[before] !== ',') break;
     offset = before;
   }
-  // In a call like f(a, b = 1), only b is assigned.
-  if (names.length) locals.add(names[0]);
 }
 
 // Only the previous word or operator matters. Whitespace runs are disjoint.
@@ -375,7 +418,7 @@ function heredoc(s, offset, { word, indent, php, tabs, join }) {
   while (offset < s.length) {
     const row = matchAt(physicalRow, s, offset)[0];
     let value = row.replace(/[\r\n]+$/, '');
-    if (indent && partial === null) value = value.replace(tabs ? /^\t+/ : /^[ \t]+/, '');
+    if (indent && !partial) value = value.replace(tabs ? /^\t+/ : /^[ \t]+/, '');
     offset += row.length;
     if (join) {
       let end = value.length;
@@ -524,17 +567,32 @@ function rows(s, lang, comment) {
 }
 
 // Consume a malformed character class once. Retrying every slash inside it can be quadratic.
-function regexEnd(s, start) {
+function regexEnd(s, start, fragment = false) {
   let inClass = false;
   for (let i = start + 1; i < s.length; i++) {
     const ch = s[i];
     if (ch === '\r' || ch === '\n') return i;
+    if (fragment && !inClass) {
+      const stringOperand = /["'\x60]/.test(ch) && /[(,=+?:\s]/.test(s[i - 1]);
+      if (ch === ';' || stringOperand) return i;
+    }
     if (ch === '\\' && !/[\r\n]/.test(s[i + 1])) i++;
     else if (ch === '[') inClass = true;
     else if (ch === ']') inClass = false;
     else if (ch === '/' && !inClass) return i + 1;
   }
   return s.length;
+}
+
+function ofFragment(s, offset, probe) {
+  // A malformed character class may contain many more apparent fragments.
+  if (offset < probe.end) return false;
+  const open = matchAt(/[ \t]*\/(?![/*])/y, s, offset);
+  if (!open) return false;
+  const slash = offset + open[0].length - 1;
+  const end = regexEnd(s, slash, true);
+  probe.end = end;
+  return s[end - 1] === '/' && !!matchAt(/\.[a-z_$][\w$]*\s*\(/iy, s, end);
 }
 
 // JSX text can contain arbitrarily many overlapping apparent comments. Build a
@@ -557,11 +615,51 @@ function triviaEnds(s) {
   return next;
 }
 
+// Every position can start a probe, including positions after rendered JSX
+// quotes or slashes. Work backwards, jumping over each balanced group once.
+function signatureEnds(s, trivia) {
+  const close = new Uint32Array(s.length + 1);
+  const group = new Uint32Array(s.length + 1);
+  const arrow = new Uint8Array(s.length + 1);
+  const quotes = {};
+  close[s.length] = group[s.length] = s.length;
+  for (let i = s.length - 1; i >= 0; i--) {
+    const ch = s[i];
+    let next = i + 1;
+    if (s.startsWith('=>', i)) {
+      arrow[i] = 1;
+      close[i] = close[i + 2];
+      group[i] = group[i + 2];
+      continue;
+    }
+    if (')}]>'.includes(ch) || s.startsWith('/>', i)) {
+      close[i] = i;
+      // A greater-than comparison inside a default expression cannot end its parameter list.
+      group[i] = ')}]'.includes(ch) ? i : group[next];
+      continue;
+    }
+    if (trivia[i] > i) next = trivia[i];
+    else if (brackets[ch]) {
+      const end = ch === '<' ? close[next] : group[next];
+      if (s[end] === brackets[ch]) next = end + 1;
+    } else if (/["'\x60]/.test(ch)) {
+      next = quotes[ch] ?? next;
+      let start = i;
+      while (s[start - 1] === '\\') start--;
+      if ((i - start) % 2 === 0) quotes[ch] = i + 1;
+    }
+    close[i] = close[next];
+    group[i] = group[next];
+    if (ch !== ';') arrow[i] = arrow[next];
+  }
+  return { close, group, arrow };
+}
+
 // A closing tag distinguishes rendered parentheses from a generic signature.
 function genericProbe(s) {
   const closes = new Map();
   for (const tag of s.matchAll(/<\/([\w$]+)\s*>/g)) closes.set(tag[1], tag.index);
-  let trivia, arrows;
+  let trivia, ends;
   return function generic(start, typed) {
     function next(pattern) {
       if (s[start] === '/' || /\s/.test(s[start] ?? '')) {
@@ -579,13 +677,25 @@ function genericProbe(s) {
     if (tail === '>') return !hasTag && !!next(/\(/y);
     if (tail === 'extends') {
       if (next(/=|\/?>/y)) return false;
-      // A later JSX element may share a generic arrow's parameter name.
-      if (!hasTag || !next(/[\w$]+/y)) return true;
-      if (!next(/>/y)) return !next(/[\w$=]/y);
+      const constraint = start;
+      const word = next(/[\w$]+/y);
+      if ((word && next(/-/y)) || next(/\{\s*\.\.\./y)) return false;
+      const modifier = /^(keyof|readonly|typeof|unique|infer|abstract|new)$/.test(word);
+      if (word && !modifier && next(/(?!extends\b)[\w$]+/y)) return false;
+      trivia ??= triviaEnds(s);
+      ends ??= signatureEnds(s, trivia);
+      start = ends.close[constraint];
+      if (s[start] !== '>') return false;
+      start++;
+      if (typed) return true;
+      // A line comment here is rendered JSX, even if the next line is an arrow.
+      if (hasTag && matchAt(/\s*\/\//y, s, start)) return false;
       if (!next(/\(/y)) return false;
-      const signature = /\([^()]*\)\s*(?::[^();=]*)?=>/g;
-      arrows ??= new Set(Array.from(s.matchAll(signature), match => match.index));
-      return arrows.has(start - 1);
+      if (!hasTag) return true;
+      start = ends.group[start];
+      if (s[start] !== ')') return false;
+      start++;
+      return !!next(/=>/y) || !!next(/:/y) && !!ends.arrow[start];
     }
     return (name === 'const' && !!tail) || tail === ',' || tail === '=';
   };
@@ -598,6 +708,7 @@ function script(s, lang, comment, base, extended) {
     tag: /\/\/|\/\*|=>|\/>|[<>"'`{]/g,
   };
   const generic = lang === 'js' || lang === 'tsx' ? genericProbe(s) : null;
+  const fragmentProbe = { end: 0 };
   // Braces and substitutions resume their enclosing mode. Parentheses remember
   // whether a closing head can precede a regex statement or completes a value.
   const stack = [];
@@ -697,7 +808,7 @@ function script(s, lang, comment, base, extended) {
         const binding = /^(const|let|var)$/.test(previous);
         const separator = parens.at(-1) === ':for' && !operand && !binding;
         // Extended scanning also accepts an isolated 'of /pattern/.method' loop fragment.
-        const fragment = extended && statement && matchAt(/[ \t]*\/(?!\*)[^/;{}\r\n]+\/\.[a-z]/iy, s, i);
+        const fragment = extended && statement && ofFragment(s, i, fragmentProbe);
         if (separator || fragment) token = ':of';
       }
       if (parens.at(-1) === ':for' && (token === ';' || token === ':of')) parens[parens.length - 1] = ':control';

@@ -12,6 +12,7 @@ const cases = [
   ['shell', 'echo ' + '\\#'.repeat(60000), '# end'],
   ['ruby', 'x = %q{' + '{'.repeat(55000) + '}'.repeat(55001), '# end'],
   ['ruby', 'x = <<END\n' + '# ignored\n'.repeat(11000) + 'END', '# end'],
+  ['python', 'f"{'.repeat(22000) + 'x' + '}"'.repeat(22000), '# end'],
   ['yaml', 'key: |2-\r\n' + '  # ignored\r\n'.repeat(10000), '# end'],
   ['yaml', 'key: ' + 'a: '.repeat(40000) + 'value', '# end'],
   ['css', 'a{background:url(' + '\\)'.repeat(60000) + ')}', '/* end */'],
@@ -39,7 +40,7 @@ function measure(source, options, count, tail) {
     const spans = extractComments(source, options);
     best = Math.min(best, performance.now() - start);
     assert.equal(spans.length, count);
-    assert.equal(spans.at(-1).raw, tail);
+    if (count) assert.equal(spans.at(-1).raw, tail);
   }
   return best;
 }
@@ -50,18 +51,27 @@ const growthCases = [
   ['tsx', '(<X>/*</Y>)+'],
   ['tsx', '<T> //{'],
   ['tsx', '<span>//</span>+', 'type T = { a: ', ' 0 };'],
-  ['tsx', '(<a /*\n/>)+', '', '', 1],
-  ['rust', '/* /* /*\n*/*\n', '', '', 2],
+  ['tsx', '(<a /*\n/>)+', '', '', { recovered: 1 }],
+  ['tsx', '<T extends A>(', '', '</T>', { marker: '' }],
+  ['tsx', '(<T extends A>(</T>)+'],
+  ['tsx', '<T extends unknown>(cb: () => void) => 1;\n'],
+  ['tsx', '<T extends unknown>(cb: () => void) => 1;\n', '', 'const x = <T>// text</T>;'],
+  ['php', "Don't forget https://example.com #1 src/*\n", '', '<?php'],
+  ['php', 'echo "<?php "; '],
+  ['js', 'of /[ if(x) ', '', '', { extended: true }],
+  ['rust', '/* /* /*\n*/*\n', '', '', { recovered: 2 }],
   ['yaml', '!<,', '[', ']'],
   ['yaml', '!<,', '[', ' >]'],
 ];
-for (const [language, unit, prefix = '', suffix = '', recovered = 0] of growthCases) {
+for (const [language, unit, prefix = '', suffix = '', options = {}] of growthCases) {
   test(language + ' scaling ' + JSON.stringify(unit + suffix), () => {
-    const tail = language === 'yaml' ? '# end' : '// end';
+    const { recovered = 0, extended = recovered > 0, marker } = options;
+    const tail = marker ?? (language === 'yaml' ? '# end' : '// end');
     function time(n) {
-      const separator = unit.endsWith('\n') ? '' : ' ';
+      const separator = !tail || unit.endsWith('\n') ? '' : ' ';
       const source = prefix + unit.repeat(n) + suffix + separator + tail;
-      return measure(source, { language, extended: recovered > 0 }, recovered * n + 1, tail);
+      const count = recovered * n + (tail ? 1 : 0);
+      return measure(source, { language, extended }, count, tail);
     }
     const size = language === 'yaml' ? 36000 : 16000;
     time(128);
