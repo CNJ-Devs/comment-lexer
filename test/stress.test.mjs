@@ -50,16 +50,18 @@ const growthCases = [
   ['tsx', '(<X>/*</Y>)+'],
   ['tsx', '<T> //{'],
   ['tsx', '<span>//</span>+', 'type T = { a: ', ' 0 };'],
-  ['tsx', '(<a /*\n/>)+', '', '', true],
+  ['tsx', '(<a /*\n/>)+', '', '', 1],
+  ['rust', '/* /* /*\n*/*\n', '', '', 2],
   ['yaml', '!<,', '[', ']'],
   ['yaml', '!<,', '[', ' >]'],
 ];
-for (const [language, unit, prefix = '', suffix = '', extended = false] of growthCases) {
+for (const [language, unit, prefix = '', suffix = '', recovered = 0] of growthCases) {
   test(language + ' scaling ' + JSON.stringify(unit + suffix), () => {
     const tail = language === 'yaml' ? '# end' : '// end';
     function time(n) {
-      const source = prefix + unit.repeat(n) + suffix + ' ' + tail;
-      return measure(source, { language, extended }, extended ? n + 1 : 1, tail);
+      const separator = unit.endsWith('\n') ? '' : ' ';
+      const source = prefix + unit.repeat(n) + suffix + separator + tail;
+      return measure(source, { language, extended: recovered > 0 }, recovered * n + 1, tail);
     }
     const size = language === 'yaml' ? 36000 : 16000;
     time(128);

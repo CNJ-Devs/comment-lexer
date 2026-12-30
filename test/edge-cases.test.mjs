@@ -2054,3 +2054,32 @@ extended('of.js', 'const of = 2; of / 2; «// division»');
 native('shift.rb', 'x = 1', 'mask = x <<y', '«# still code»', 'y', '«# after»');
 native('boolean.tsx', 'const node = <X extends>// rendered</X>; «// real»',
   'const empty = <X extends />; «// after»');
+
+// Unmatched outer blocks recover to EOL, even when a closer overlaps a new opener.
+extended('a.rs a.swift a.kt a.scala a.dart', '«/* /* /*»', '*«/*»', '«/* /* /*»', '*«/*»', '«// end»');
+extended('a.rs', '«/* outer /* inner */»', '«/* matched /* nested */ end */» «// real»');
+native('a.py', 's = rf"\\{row["#key"]}" «# real»');
+native('a.py', 's = f"hello \\\r\n# still inside" «# real»');
+native('a.py', "s = f\"{'''don't'''}\" «# real»", "s = f\"{'''", '# inside', "'''}\" «# real»");
+native('a.py', 's = f"{data["#key"]  «# lookup»', '}" «# real»');
+native('fragment.php', "«// Note: closing ?> isn't needed»", '«// next»');
+native('fragment.php', 'echo "<?php "; «// real»');
+native('fragment.php', "echo '<?= 1 ?>'; «// real»", '«/* <?php */» «# next»');
+for (const check of [native, extended]) {
+  check('of.js', 'const of = 12; of / 2; load("src/.env"); «// real»');
+}
+native('boolean.js boolean.jsx boolean.tsx', 'const x = <X extends disabled>// rendered</X>; «// real»');
+native('locals.rb', 'obj.puts = 1', 'puts <<EOF', '# hidden', 'EOF', '«# real»');
+native('locals.rb', 'x, y = 1, 2', 'x <<y', '«# real»', 'y');
+native('join.sh', 'cat <<-EOF', 'EO\\', '\tF', '# hidden', 'EOF', '«# real»');
+native('join.sh', 'cat <<-EOF', '\\', '\tEOF', '# hidden', '\tEOF', '«# real»');
+native('regions.php', 'Welcome "guest" <?php «// real »?> // outside');
+native('same-name.tsx', 'const id = <T extends unknown>(x: T) => x; «// real»',
+  'const view = <T extends disabled title="attr">// rendered</T>; «// after»');
+native('formats.py', 's = f"{value:#x}" «# real»', 's = f"{a[1:3] «# slice»', ':#>{width}}" «# after»',
+  's = f"{value:{width «# nested»', '}#x}" «# end»');
+native('args.rb', 'foo(puts, x = 1)', 'puts <<EOF', '# hidden', 'EOF', '«# real»');
+native('args.rb', 'foo(puts, x, y = 1)', 'puts <<EOF', '# hidden', 'EOF', '«# real»');
+native('label.js label.jsx label.tsx', 'const x = <X extends disabled>(label) // rendered</X>; «// real»');
+native('return.tsx', 'const f = <T extends unknown>(x: T): T => x; «// first»',
+  'const view = <T>// text</T>; «// last»');
