@@ -2062,7 +2062,8 @@ native('a.py', 's = rf"\\{row["#key"]}" «# real»');
 native('a.py', 's = f"hello \\\r\n# still inside" «# real»');
 native('a.py', "s = f\"{'''don't'''}\" «# real»", "s = f\"{'''", '# inside', "'''}\" «# real»");
 native('a.py', 's = f"{data["#key"]  «# lookup»', '}" «# real»');
-native('fragment.php', "«// Note: closing ?> isn't needed»", '«// next»');
+native('fragment.php', "«// Note: closing »?> isn't needed", '// outside', '«<!-- html -->»');
+native('fragment.php', "«/* Note: closing ?> isn't needed */»", '«// next»');
 native('fragment.php', 'echo "<?php "; «// real»');
 native('fragment.php', "echo '<?= 1 ?>'; «// real»", '«/* <?php */» «# next»');
 for (const check of [native, extended]) {
@@ -2165,8 +2166,10 @@ for (const operator of ['..', '...']) {
   native('range.rb', 'x = 1', 'range = 0' + operator + 'x <<BITS', '«# real»');
 }
 extended('fragment.js', "of /(')/.test(x); «// real»");
-for (const prose of ['<!-- // -->', '<!-- # note -->', '$5 at https://example.com',
-  'Return to https://example.com', 'Include #1']) {
+for (const html of ['<!-- // -->', '<!-- # note -->']) {
+  native('prose.php', '«' + html + '» <?php «// real »?> // outside');
+}
+for (const prose of ['$5 at https://example.com', 'Return to https://example.com', 'Include #1']) {
   native('prose.php', prose + ' <?php «// real »?> // outside');
 }
 native('fragment.php', "if ($ok) echo'hi <?php // hidden ?>'; «// real»");
@@ -2219,3 +2222,154 @@ native('pattern.tsx', "const f = <T extends unknown>(r = «/* quote: ' */» /[}]
   'const v = <T>// rendered</T>; «// last»');
 native('pattern.tsx', '«// /*»', 'const f = <T extends unknown>(r = /[}]/) => 1; «// first»',
   'const v = <T></T>; «/* last */»');
+
+// v0.2.0: dotenv grammar, hash URL/Unicode, non-overlapping HTML+PHP, and generic mixed-mode upgrades
+native('.env .env.local prod.env config/app.env',
+  'COLOR=#fff «# real»',
+  'COLOR=#not-a-comment',
+  "WIN_PATH='C:\\temp\\'",
+  "NAME=Don't «# real»",
+  "NAME=O'Reilly-Media",
+  '«# line»',
+  'A="start',
+  "NAME=Don't # hidden",
+  'end" «# after»',
+  'export KEY = `a\\`',
+  '# hidden` «# backtick»',
+  'OTHER=x" «# unquoted»',
+  'DOCS_URL=https://example.com/#frag',
+);
+native('.env prod.env', '\uFEFFX = "🪴 # hidden" «# bom»');
+
+native('Makefile Dockerfile nginx.conf app.conf',
+  'RUN curl https://example.com/path#fragment «# real»',
+  'RUN curl https://example.com/#frag',
+  'x=https://a/#one https://b/wiki/Foo_(bar)#sec "# hidden" «# real»',
+  'x=https://example.com/#frag;y="a # hidden"',
+  'proxy_pass https://example.com/#frag;«# real»',
+  "x=https://example.com/#frag,y='a # hidden'",
+  'x=https://example.com/#frag"a # hidden"',
+  "RUN curl https://en.wikipedia.org/wiki/Main#Newton's_law «# real»",
+  "url = https://example.org/Beyoncé's#Albums «# real»",
+  "url = https://example.org/数据's#frag «# real»",
+  "url = https://example.org/𝟙's#frag",
+  'x=`https://a/#url \\` «# real` # rest»',
+);
+
+native('a.php a.phtml',
+  '«<!-- html 1 -->»<?php «/* php 1 */»',
+  'echo "?> <!-- hidden -->"; «/* ?> */»',
+  '$value = <<<TEXT', '?> <!-- hidden -->', 'TEXT;',
+  '«# php 2 »?>«<!-- html 2 -->»',
+  '<div title="<!-- hidden -->"></div>',
+  '<div title="<?php echo 1; ?> <!-- hidden -->">x</div>',
+  '<div title="<?php «// attr »?> <!-- hidden -->">x</div>',
+  '«<!-- outer <?php // inner ?> end -->»',
+  '<?php echo 1; ?>«<!-- html 3 -->»',
+);
+native('a.php a.phtml',
+  '<script>const s = "<!-- hidden -->"; const x = <?php «// script »?>;</script>«<!-- real -->»',
+  '<textarea><!-- hidden --><?php «/* ta */» ?></textarea>«<!-- after -->»',
+);
+for (const prose of [
+  'Welcome <div>', 'Return to <a href="/">home</a> ', 'Print this page ', 'Include the details ',
+  'Class schedule ', 'Copyright (c) 2026\n', 'Overview\n(beta)\n', 'Return 100% ', 'Print (draft) ',
+  'Pricing ($5 per user)\n', 'Price ($10)\n', "Note (don't edit)\n", 'Warning (see "docs")\n',
+  'Status (draft; WIP)\n', '"Notice"\n', '# Notice\n', 'Public notice\n', 'Private notice\n',
+  'Protected content\n', 'Static page\n', 'Use this as a guide\n', 'Class A: Overview\n',
+  'Return 1. Overview\n', 'Print "Draft"\n', 'Static page <?php echo $v; ?>\n',
+]) {
+  native('tpl.php tpl.phtml', prose + '«<!-- html -->»');
+}
+native('tpl.php tpl.phtml', '<p>See https://example.org/path</p>', 'Private notice: see https://example.org/path');
+native('tpl.php tpl.phtml', '"<?php «// real »?>"', "Note (don't edit) <?php «// php »?>\n«<!-- html -->»");
+native('tpl.php tpl.phtml', 'See //cdn.example.com <?php «/* ?> */» echo "<!-- hidden -->"; ?>');
+native('tpl.php tpl.phtml', 'Notice: "<?php «/* ?> */» echo \'<!-- hidden -->\'; ?>"');
+for (const code of [
+  'printf("<?php // hidden ?>");',
+  'printf ("<?php // hidden ?>");',
+  '\\Lib\\emit("<!-- hidden -->");',
+  'Logger::info("<?php // hidden ?>");',
+  'Logger::info ("a"); printf("<?php // hidden ?>");',
+  '$x = $a <MAX_N and $y;\nprintf("<?php // hidden ?>");',
+  'return [];', 'return ["<?php // hidden ?>"];', 'return [["]"], ["<?php // hidden ?>"]];',
+  'printf(\n  "<?php // hidden ?>"\n);', 'printf(\n  sprintf(")", "<?php // hidden ?>")\n);',
+  'echo "a" . "<?php // hidden ?>";', 'echo "a", "<?php // hidden ?>";',
+  'if (check($x)) { echo "ok"; }',
+  'class A extends B implements C, D { const X = "<!-- hidden -->"; }',
+  'enum A: string {}', 'enum B : int {}',
+  'final readonly class A {}', 'abstract class A {}', 'interface A {}', 'trait A {}',
+  'namespace Lib; use function Lib\\f as g; use const Lib\\ID; use Lib\\Foo as Bar;',
+  'function &render($a): ?Foo { return $a; }',
+  'declare(strict_types=1);',
+  'const VALUE = 1;', 'static $val = 1;',
+  'public readonly int $x;', 'private ?Foo $x;', 'protected static $x;',
+  'return <<<\'TEXT\'\n<!-- hidden -->\nTEXT;',
+  'yield "<!-- hidden -->";', 'throw fail("<!-- hidden -->");',
+]) {
+  native('code.php', code + ' «// real»');
+}
+native('code.php', 'echo "hello"; ?>', '«<!-- html -->»');
+native('code.phtml', 'printf("<?php // hidden ?>"); «/* ?> */» «// keep »?>', '«<!-- html -->»', '<?php «# last »?>');
+
+native('app.cfg',
+  'root = /opt «# note: use /srv»',
+  'root = /opt «# note: use /»',
+  'root = /opt «# note: use / instead»',
+  'root = /opt «# note (see https://example.com/)»',
+  'root = /opt «# keep: mount:/sys»',
+  'root = /opt «// real»',
+  'base = /api «/* real */»',
+  'paths = (/opt) «# use /srv»',
+  'root = /opt; msg = "path /var # hidden"',
+  'root = /opt; msg = "use /tmp" «// real»',
+  'paths = /opt, "path /i # hidden"',
+  'x = /a; msg = "["; re = /\'/; «// real»',
+  're = /foo # hidden/;',
+  're = /foo # hidden/gi;',
+  '$0 ~ /foo # hidden/ { print $1 }',
+  '$0 !~ /foo # hidden/gi{print $1}',
+  're = /foo;\'/; «// real»',
+  'url = https://example.com,"foo # hidden"',
+  'url = https://example.com,"foo" «// real»',
+  'proxy_pass https://example.com;«# real»',
+  'proxy_pass https://example.com;«// real»',
+  'url = https://example.com,«/* real */»',
+  "url = https://example.com/Newton's_law#frag",
+  "msg = it's ok «// real»",
+  "msg = Beyoncé's «# real»",
+  "msg = Beyonce\u0301's «# real-nfd»",
+  "msg = 𝟙's «# real»",
+  "pat = r'# hidden' b'// hidden' f'# hidden' u'# hidden' rb'# hidden' br'// hidden' rf'# hidden' fr'// hidden'",
+  "sql = N'# hidden' E'// hidden' X'# hidden'",
+  'count = 1 «// see #22»',
+  'count = 1 «// ref(#22): retry»',
+  'n = size // 2  «# floor»',
+  'n = (size + 1) // step «# floor»',
+  'x = (a+b)//2',
+  "y = d['k']//2",
+  '#define X 1',
+  '#include <stdio.h>',
+  '#ifdef DEBUG',
+  '#ifndef GUARD',
+  '#elif 1',
+  '#else',
+  '#endif',
+  '#undef X',
+  '#pragma once',
+  '#nav-bar { content: "x"; }',
+  'syntax = "proto3";«// real»',
+  'syntax = "proto3";«/** doc',
+  ' * line',
+  ' */»',
+  'message User«/* doc */» {}',
+  'include = src/**/*.ts',
+  'glob = a/**/b',
+  'cp dist/* out/',
+  '*/5 * * * *',
+  'foo//bar',
+  'glob = src/**x',
+  '«// real»',
+  '«/* ok */»',
+  '* not a comment',
+);
