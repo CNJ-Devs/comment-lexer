@@ -26,7 +26,7 @@ const languages = {
   scala: ['scala sc', slash],
   dart: ['dart', slash],
   groovy: ['groovy gradle', /\/\/[/!]?|\/\*|\$\/|[/"']/g],
-  php: ['php phtml', /\?>|\r\n?|\n|\/\/[/!]?|\/\*|#(?!\[)|<<<[ \t]*['"]?(\w+)['"]?|["'`]/g],
+  php: ['php phtml'],
   python: ['py pyw pyi', triple],
   ruby: ['rb', rubyTokens],
   perl: ['pl pm', /(?<!\$)#|%r\{|[/"'\x60]/g],
@@ -44,11 +44,12 @@ const languages = {
   ini: ['ini asm', /;|["']/g],
   properties: ['properties'],
   gitignore: ['gitignore'],
-  hash: ['mk mak tcl env conf r dockerfile', /#|["']/g],
+  dotenv: ['env', /^\uFEFF?[ \t]*(?:export[ \t]+)?[\w.-]+[ \t]*=[ \t]*(["'`])|(?<!\S)#/gm],
+  hash: ['mk mak tcl conf r dockerfile', /:\/\/|#|["']/g],
   json: ['json'],
   jsonc: ['jsonc json5', slash],
 };
-const mixedTokens = /<!--|\/\*|\/\/[/!]?|--+|#+|;+|%r\{|"""|'''|[/"'\x60]/g;
+const mixedTokens = /:\/\/|<!--|\/\*|\/\/[/!]?|--+|#+|;+|%r\{|"""|'''|[/"'\x60]/g;
 export const SUPPORTED_LANGUAGES = Object.freeze(Object.keys(languages));
 const extensions = new Map(SUPPORTED_LANGUAGES.flatMap(id => languages[id][0].split(' ').map(ext => [ext, id])));
 
@@ -60,11 +61,23 @@ export function detectLanguage(filename = '') {
       /(?:^|\/)(?:\.vscode\/[^/]+|\.devcontainer\/devcontainer)\.json$/.test(path))) return 'jsonc';
   if (id) return id;
   if (/^(gemfile|rakefile)(\.|$)/.test(name)) return 'ruby';
-  return /^(?:(?:gnu|bsd)?makefile|dockerfile|containerfile|\.env)(\.|$)/.test(name) ? 'hash' : 'unknown';
+  if (/^\.env(\.|$)/.test(name)) return 'dotenv';
+  return /^(?:(?:gnu|bsd)?makefile|dockerfile|containerfile)(\.|$)/.test(name) ? 'hash' : 'unknown';
 }
 
 const physicalRow = /[^\r\n]*(?:\r\n?|\n|$)/y;
 const newline = /\r\n?|\n/g;
+const urlTail = /(?:[^\s;,"'`]|(?<=[\p{L}\p{M}\p{N}_])')*/uy;
+const wordEnd = /[\p{L}\p{M}\p{N}_]$/u;
+const mixedStringPrefix = /(?:^|[^\p{L}\p{M}\p{N}_])(?:[brfunex]|rb|br|rf|fr)$/iu;
+const regexFlags = /[dgimsuvy]{0,8}(?=[\s),;.\]{}]|$)/y;
+const phpTokens = /\?>|\r\n?|\n|\/\/[/!]?|\/\*|#(?!\[)|<<<[ \t]*['"]?(\w+)['"]?|["'`]/g;
+const phpHtmlTokens = /<\?|<!\[CDATA\[|<!--|<[a-z!][\w:.-]*/gi;
+const phpRawClose = {
+  '<script': /<\?|<\/script\s*>/gi,
+  '<style': /<\?|<\/style\s*>/gi,
+  '<textarea': /<\?|<\/textarea\s*>/gi,
+};
 const pairs = { '/*': '*/', '<!--': '-->', '{-': '-}', '<#': '#>', '#|': '|#' };
 const nestedC = new Set(['rust', 'swift', 'kotlin', 'scala', 'dart']);
 const brackets = { '(': ')', '[': ']', '{': '}', '<': '>' };
@@ -159,41 +172,183 @@ function pythonString(s, i, fence, prefix, comment) {
   return i;
 }
 
-// A tag in a quoted HTML attribute still starts PHP. A tag in a PHP
-// literal does not. Skip completed literals while looking for markup.
-function firstPhpTag(s) {
-  let tag = s.indexOf('<?');
-  if (tag < 1) return tag;
-  // PHP statements allow both echo'...' and trailing # comments. Only
-  // apply the prose exceptions for contractions, URLs and hashes otherwise.
-  const head = s.slice(0, tag);
-  const statement = /(?:^|[;{})])\s*\$[a-z_\x80-\xff]/i.test(head) ||
-    /(?:^|[;{})]|\belse\b)\s*(?:echo|print|return|include|require)\b\s*(?:["'\x60$(\d]|(?:true|false|null)\b)/i.test(head);
-  const html = /<!--|<[a-z!][\w:.-]*(?=\/?>|\s+[\w:@-])/;
-  const tokens = new RegExp(languages.php[1].source + '|' + html.source, 'gi');
-  let i = 0, match;
-  while (tag >= 0 && (match = matchAt(tokens, s, i)) && match.index < tag) {
-    const [token, word] = match;
-    i = match.index + token.length;
-    const before = s[match.index - 1] ?? '';
-    if (word) i = heredoc(s, i, { word, indent: true, php: true });
-    else if (token[0] === '<') return tag;
-    else if (token === '/*') {
-      const close = s.indexOf('*/', i);
-      if (close < 0) return tag;
-      i = close + 2;
-    } else if (token[0] === '/' || token === '#') {
-      const proseHash = token === '#' && (/\d/.test(s[i]) || /\w$/.test(prefix(s, match.index)));
-      if (!statement && (before === ':' || proseHash)) continue;
-      i = matchAt(/[\r\n]/g, s, i)?.index ?? s.length;
-    } else if (/["'\x60]/.test(token)) {
-      if (!statement && token === "'" && /\w/.test(before) && /\w/.test(s[i])) continue;
-      i = quoted(s, i, token, true);
-      if (s[i - 1] !== token || escaped(s, i - 1)) return tag;
+// A URL can contain intra-word apostrophes, but stops before separators and quotes.
+function urlEnd(s, offset) {
+  matchAt(urlTail, s, offset);
+  return urlTail.lastIndex;
+}
+
+function slashProbe(s, start, noBracketThrough) {
+  let i = start + 1, inClass = false, classEnd = 0;
+  for (; i < s.length && s[i] !== '\r' && s[i] !== '\n'; i++) {
+    const ch = s[i];
+    if (ch === '\\' && i + 1 < s.length && s[i + 1] !== '\r' && s[i + 1] !== '\n') i++;
+    else if (ch === '[' && !inClass) {
+      if (i < noBracketThrough) return { end: i };
+      inClass = true;
+    } else if (ch === ']' && inClass) {
+      inClass = false;
+      classEnd = i;
+    } else if (!inClass && ch === '/') {
+      // Reject comment openers and standalone slashes in paths or prose.
+      if (s[i + 1] === '/' || s[i + 1] === '*' || s[i - 1] === ' ' || s[i - 1] === '\t') return { end: i, classEnd };
+      const flags = matchAt(regexFlags, s, i + 1);
+      if (!flags || /(.).*\1/.test(flags[0])) return { end: i, classEnd };
+      return { end: i + 1 + flags[0].length, closed: true };
     }
-    if (i > tag) tag = s.indexOf('<?', i);
   }
-  return tag;
+  return inClass ? { end: i, unclosedClass: true } : { end: i, eol: true };
+}
+
+// A delimiter inside a string does not close a call or a returned array.
+function phpGroup(s, start, control, nested) {
+  const open = s[start], close = open === '[' ? ']' : ')';
+  const multiline = open === '[' || !!matchAt(/[ \t]*[\r\n]/y, s, start + 1);
+  let depth = 1;
+  for (let i = start + 1; i < s.length; i++) {
+    const ch = s[i];
+    if (!multiline && (ch === '\r' || ch === '\n')) return false;
+    if (ch === '"' || ch === "'" || ch === '`') i = quoted(s, i + 1, ch, multiline) - 1;
+    else if (ch === open) depth++;
+    else if (ch === close && !--depth) {
+      if (matchAt(multiline ? /[ \t]*;/y : /[ \t]*[;{]/y, s, i + 1)) return true;
+      return !!(control && !nested && !multiline && phpSnippet(s, i + 1, true));
+    }
+  }
+  return false;
+}
+
+function phpCall(s, offset, nested) {
+  const call = matchAt(/([a-z_\\][\w\\]*)[ \t]*\(/iy, s, offset);
+  return !!call && phpGroup(s, offset + call[0].length - 1, /^(?:if|elseif|while|for|foreach)$/i.test(call[1]), nested);
+}
+
+// Recognize tagless PHP fragments without mistaking HTML or prose for code.
+function phpSnippet(s, offset = 0, nested = false) {
+  offset += matchAt(/\s*/y, s, offset)[0].length;
+  if (offset >= s.length || s.startsWith('<?', offset)) return false;
+  const staticCall = /[a-z_\\][\w\\]*::[a-z_]\w*[ \t]*\(/iy;
+  if (matchAt(/\$[a-z_\x80-\xff]|\/[/*]/iy, s, offset) || matchAt(staticCall, s, offset)) return true;
+  if (!nested) {
+    const branch = matchAt(/else\b[ \t]*/iy, s, offset);
+    if (branch) {
+      const next = offset + branch[0].length;
+      return s[next] === '{' || phpSnippet(s, next, true);
+    }
+  }
+  const statement = matchAt(/(?:echo|print|return|yield|throw|include(?:_once)?|require(?:_once)?)\b[ \t]*/iy, s, offset);
+  if (statement) {
+    const expr = offset + statement[0].length;
+    if (s[expr] === '[') return phpGroup(s, expr);
+    if (s[expr] === '"' || s[expr] === "'" || s[expr] === '`') {
+      const end = quoted(s, expr + 1, s[expr], true);
+      return !!matchAt(/[ \t]*(?:[.,][^;\r\n]+)?;/y, s, end);
+    }
+    return !!matchAt(/\$|<<<|(?:true|false|null|\d+|\([^)\r\n]*\))[ \t]*(?:;|(?:#|\/\/)[^\r\n]*[\r\n][ \t]*;)/iy, s, expr) ||
+      phpCall(s, expr, true) || !!matchAt(staticCall, s, expr);
+  }
+  return phpCall(s, offset, nested) || !!matchAt(
+    /(?:(?:final|abstract|readonly)\s+)*(?:class|interface|trait)\s+\w+\b\s*(?:(?:extends|implements)\s+[\w\\][\w\\,\s]*)?\{|enum\s+\w+(?:\s*:\s*(?:string|int))?\s*\{|namespace\s+[\w\\]+\s*[;{]|use\s+(?:function\s+|const\s+)?[\w\\]+(?:\s+as\s+\w+)?\s*;|function\s+&?\w+\s*\([^)\r\n]*\)\s*(?::\s*\??[\w\\|&]+\s*)?\{|declare\s*\(\s*\w+\s*=|(?:const|static|public|private|protected)\s+(?:\$|function\b|const\b|readonly\b|\??[\w\\|&]+\s+\$|[a-z_]\w*\s*=)/iy,
+    s, offset,
+  );
+}
+
+function scanPhpIsland(s, i, comment, lastClose) {
+  const pending = [];
+  let match;
+  while ((match = matchAt(phpTokens, s, i))) {
+    const [token, word] = match;
+    const start = match.index;
+    i = start + token.length;
+    if (pending.length && (token[0] === '\r' || token[0] === '\n')) {
+      for (const doc of pending) i = heredoc(s, i, doc);
+      pending.length = 0;
+    } else if (token === '?>') {
+      return i;
+    } else if (word) {
+      pending.push({ word, indent: true, php: true });
+    } else if (token === '"' || token === "'" || token === '`') {
+      i = quoted(s, i, token, true);
+    } else if (token[0] === '/' || token === '#') {
+      if (comment) i = comment(start, token, pairs[token], true);
+      else if (token === '/*' && (!lastClose || lastClose['/*'] >= i)) i = after(s, i, '*/');
+      else i = matchAt(/[\r\n]|\?>/g, s, i)?.index ?? s.length;
+    }
+  }
+  return s.length;
+}
+
+// Single-pass HTML + PHP scan. Outer HTML comments own their full span,
+// while PHP islands inside attributes or raw-text tags still emit in order.
+function php(s, comment, lastClose) {
+  const lastGt = s.lastIndexOf('>');
+  let nextPhp = s.indexOf('<?');
+  let i = phpSnippet(s) ? scanPhpIsland(s, 0, comment, lastClose) : 0;
+  let match;
+  while ((match = matchAt(phpHtmlTokens, s, i))) {
+    const [token] = match;
+    const start = match.index;
+    i = start + token.length;
+    if (token === '<?') {
+      i = scanPhpIsland(s, i, comment, lastClose);
+    } else if (token === '<!--') {
+      i = comment(start, token);
+    } else if (token === '<![CDATA[') {
+      i = after(s, i, ']]>');
+    } else {
+      if (i > lastGt) continue;
+      const islands = [];
+      let j = i, floor = i, closed = false, selfClosing = false;
+      while (j <= lastGt) {
+        const delim = matchAt(/[><"']/g, s, j);
+        if (!delim) break;
+        const ch = delim[0];
+        j = delim.index + 1;
+        if (ch === '>') {
+          let k = delim.index;
+          while (k > floor && /\s/.test(s[k - 1])) k--;
+          selfClosing = k > floor && s[k - 1] === '/';
+          closed = true;
+          break;
+        }
+        if (ch === '<') {
+          if (s[j] !== '?') break;
+          islands.push(j + 1);
+          j = floor = scanPhpIsland(s, j + 1, null, lastClose);
+        } else {
+          let close = s.indexOf(ch, j);
+          while (close >= 0) {
+            if (nextPhp >= 0 && nextPhp < j) nextPhp = s.indexOf('<?', j);
+            if (nextPhp >= 0 && nextPhp < close) {
+              islands.push(nextPhp + 2);
+              j = scanPhpIsland(s, nextPhp + 2, null, lastClose);
+              if (close < j) close = s.indexOf(ch, j);
+            } else {
+              j = floor = close + 1;
+              break;
+            }
+          }
+          if (close < 0) break;
+        }
+      }
+      if (!closed) {
+        if (islands.length) nextPhp = islands[0] - 2;
+        continue;
+      }
+      for (const phpStart of islands) scanPhpIsland(s, phpStart, comment, lastClose);
+      i = j;
+      const rawClose = !selfClosing && phpRawClose[token.toLowerCase()];
+      if (rawClose) {
+        let raw;
+        while ((raw = matchAt(rawClose, s, i))) {
+          i = raw.index + raw[0].length;
+          if (raw[0] === '<?') i = scanPhpIsland(s, i, comment, lastClose);
+          else break;
+        }
+        if (!raw) i = s.length;
+      }
+    }
+  }
 }
 
 export function extractComments(source, options) {
@@ -214,17 +369,15 @@ export function extractComments(source, options) {
   }
   function scan(s, lang, base = 0) {
     const mixed = lang === 'mixed';
-    const php = lang === 'php';
-    const firstTag = php ? firstPhpTag(s) : -1;
     let nested;
     const lastClose = mixed || extended ? {
       '/*': s.lastIndexOf('*/'), '<!--': Math.max(s.lastIndexOf('-->'), s.lastIndexOf('--!>')),
     } : null;
-    function comment(start, token, close = pairs[token]) {
+    function comment(start, token, close = pairs[token], phpLine = false) {
       const body = start + token.length;
       let end, closed = false;
       if (!close || (lastClose && Object.hasOwn(lastClose, token) && lastClose[token] < body)) {
-        end = matchAt(firstTag >= 0 ? /[\r\n]|\?>/g : /[\r\n]/g, s, body)?.index ?? s.length;
+        end = matchAt(phpLine ? /[\r\n]|\?>/g : /[\r\n]/g, s, body)?.index ?? s.length;
       } else if (token === '<!--') {
         const terminator = matchAt(/--!?>/g, s, body);
         close = terminator?.[0] ?? close;
@@ -251,11 +404,11 @@ export function extractComments(source, options) {
     if (lang === 'json') return;
     if (/^(js|jsx|tsx|ts)$/.test(lang)) return script(s, lang, comment, base, extended);
     if (/^(yaml|shell|properties|gitignore)$/.test(lang)) return rows(s, lang, comment);
+    if (lang === 'php') return php(s, comment, lastClose);
     if (extended && lang === 'css') lang = 'scss';
     let tokens = mixed ? mixedTokens : languages[lang][1];
     if (extended && /^(lua|haskell)$/.test(lang)) tokens = new RegExp('/\\*|' + tokens.source, 'g');
-    let i = firstTag === -1 ? 0 : firstTag + 2;
-    let match;
+    let i = 0, failedUntil = 0, noBracketThrough = 0, match;
     const pending = [];
     const rubyLocals = lang === 'ruby' ? new Set() : null;
     let rubyTerminators;
@@ -269,11 +422,8 @@ export function extractComments(source, options) {
         pending.length = 0;
       } else if (rubyLocals && /^[a-z_]/.test(token)) {
         registerLocals(s, i, rubyLocals);
-      } else if (token === '?>' && firstTag !== -1) {
-        const next = s.indexOf('<?', i);
-        if (next < 0) break;
-        i = next + 2;
-      } else if (token === '<!--') i = comment(start, token);
+      } else if (token === '://') i = urlEnd(s, i);
+      else if (token === '<!--') i = comment(start, token);
       else if (token === '<![CDATA[') i = after(s, i, ']]>');
       else if (tokens === markup) {
         const tag = matchAt(/(?:[^<>"']|"[^"]*"|'[^']*')*>/y, s, i);
@@ -294,7 +444,8 @@ export function extractComments(source, options) {
           : (/^(scss|less)$/.test(dialect) ? 'scss' : 'css');
         if (lang !== 'html') scan(s.slice(i, end?.index), inner, base + i);
         i = end ? end.index + end[0].length : s.length;
-      } else if (lang === 'lua' && a !== undefined) {
+      } else if (lang === 'dotenv' && a) i = quoted(s, i, a, true, a === "'" ? '' : '\\');
+      else if (lang === 'lua' && a !== undefined) {
         const close = ']' + a + ']';
         i = token.startsWith('--') ? comment(start, token, close) : after(s, i, close);
       } else if (lang === 'swift' && b) i = quoted(s, i, b + a, true, '\\' + a);
@@ -302,21 +453,18 @@ export function extractComments(source, options) {
       else if (lang === 'cpp' && a !== undefined) i = after(s, i, ')' + a + '"');
       else if (lang === 'sql' && token[0] === '$') i = after(s, i, token);
       else if (token.startsWith('<<')) {
-        if (php) pending.push({ word: a, indent: true, php: true });
-        else {
-          const [, modifier, single, double, bare] = match;
-          // A local value followed by <<word is a shift. For ambiguous method
-          // calls, index lowercase terminators once instead of searching per word.
-          if (!modifier && bare && /[\w)\]]$/.test(prefix(s, start))) {
-            const { word, member } = previousWord(s, start);
-            if (!member && rubyLocals.has(word)) continue;
-            if (/^[a-z_]/.test(bare)) {
-              rubyTerminators ??= new Map(Array.from(s.matchAll(/^\w+$/gm), row => [row[0], row.index]));
-              if ((rubyTerminators.get(bare) ?? -1) < i) continue;
-            }
+        const [, modifier, single, double, bare] = match;
+        // A local value followed by <<word is a shift. For ambiguous method
+        // calls, index lowercase terminators once instead of searching per word.
+        if (!modifier && bare && /[\w)\]]$/.test(prefix(s, start))) {
+          const { word, member } = previousWord(s, start);
+          if (!member && rubyLocals.has(word)) continue;
+          if (/^[a-z_]/.test(bare)) {
+            rubyTerminators ??= new Map(Array.from(s.matchAll(/^\w+$/gm), row => [row[0], row.index]));
+            if ((rubyTerminators.get(bare) ?? -1) < i) continue;
           }
-          pending.push({ word: single ?? double ?? bare, indent: modifier !== '' });
         }
+        pending.push({ word: single ?? double ?? bare, indent: modifier !== '' });
       } else if (lang === 'powershell' && token[0] === '@') {
         const close = matchAt(token === '@"' ? /^"@/gm : /^'@/gm, s, i);
         i = close ? close.index + 2 : s.length;
@@ -332,18 +480,31 @@ export function extractComments(source, options) {
       else if (token[0] === '%' || token[0] === '~' || token === '/') {
         const beforeToken = prefix(s, start);
         const operand = /(?:^$|[\r\n=(:,!&|?;~{\[<>]|\b(?:return|if|unless|while|when|until|yield))$/.test(beforeToken);
-        if (token === '/' && operand) i = regexEnd(s, start);
+        if (token === '/' && operand) {
+          if (mixed) {
+            if (start >= failedUntil) {
+              // Overlapping probes converge inside a class. An unmatched bracket
+              // rules out later classes on this row, but leaves plain regexes viable.
+              const probe = slashProbe(s, start, noBracketThrough);
+              if (probe.closed) i = probe.end;
+              else if (probe.eol) failedUntil = probe.end;
+              else noBracketThrough = Math.max(noBracketThrough, probe.unclosedClass ? probe.end : probe.classEnd ?? 0);
+            }
+          } else i = regexEnd(s, start);
+        }
         if (token !== '/' && (token !== '%=' || operand)) {
           const open = token.at(-1);
           i = quoted(s, i, brackets[open] ?? open, true, '\\', false, open);
         }
       } else if (lang === 'csharp' && token.startsWith('@')) i = quoted(s, i, '"', true, '', true);
       else if (/^["'`]+$/.test(token)) {
-        if (token === "'" && lang === 'hash' && /\w/.test(before)) continue;
-        if (token === "'" && mixed && /[&<]/.test(before)) continue;
+        if (token === "'" && lang === 'hash' && wordEnd.test(s.slice(Math.max(0, start - 2), start))) continue;
+        if (token === "'" && mixed && (/[&<]/.test(before) ||
+            wordEnd.test(s.slice(Math.max(0, start - 2), start)) &&
+            !mixedStringPrefix.test(s.slice(Math.max(0, start - 4), start)))) continue;
         const triple = /^(java|kotlin|swift|scala|groovy|dart)$/.test(lang) && s.startsWith(token.repeat(3), start);
         const fence = triple ? token.repeat(3) : token;
-        const multi = fence.length > 1 || token === '`' || /^(ruby|sql|rust|lua|php|powershell|lisp)$/.test(lang);
+        const multi = fence.length > 1 || token === '`' || /^(ruby|sql|rust|lua|powershell|lisp)$/.test(lang);
         const raw = (lang === 'dart' && before === 'r') || (lang === 'go' && token === '`') ||
           (token[0] === "'" && /^(sql|toml|powershell)$/.test(lang)) ||
           (multi && /^(kotlin|scala|csharp)$/.test(lang));
@@ -354,7 +515,7 @@ export function extractComments(source, options) {
       } else if (lang === 'swift' && token[0] === '#') continue;
       else if (/^(\/[/!*]|#|--|;|\{-|<#)/.test(token)) {
         if (token === '--' && s.startsWith('<!', start - 2)) continue;
-        if (mixed && !mixedBoundary(s, start, token)) continue;
+        if (mixed && !mixedBoundary(s, start, token, lastClose)) continue;
         if (lang === 'hash' && /[$\{]/.test(before)) continue;
         i = comment(start, token);
       }
@@ -412,15 +573,31 @@ function prefix(s, offset) {
   return s.slice(Math.max(0, end - 10), end);
 }
 
-function mixedBoundary(s, start, token) {
-  if (start && !/\s/.test(s[start - 1])) return false;
-  const rest = s.slice(start + token.length);
+function mixedBoundary(s, start, token, lastClose) {
+  const before = s[start - 1] ?? '';
+  const body = start + token.length;
   const prev = prefix(s, start);
+  if (token === '/*') {
+    if (start && !/\s/.test(before)) {
+      if (/[\w./*-]/.test(before)) {
+        if (body > lastClose['/*'] || s.startsWith('*/', body) ||
+            matchAt(/\/\*|\*\/|[\r\n]/g, s, body)?.[0] !== '*/') return false;
+      } else if (body > lastClose['/*'] || matchAt(/\/\*|\*\//g, s, body)?.[0] !== '*/') return false;
+    }
+    return !prev.endsWith('=') || !matchAt(/[ \t]*(?:[&#;|]|[\r\n]\s*#)/y, s, body);
+  }
+  if (token[0] === '#') {
+    if (start && !/[\s;,]/.test(before)) return false;
+    return token !== '#' || !matchAt(/(?:(?:define|include|ifdef|ifndef|elif|else|endif|undef|pragma)\b|[\w-]+[ \t]*[=;({.])/y, s, body);
+  }
+  if (token.startsWith('//')) {
+    if (start && !/[\s;,)\]}"']/.test(before)) return false;
+    if (token === '//' && (before === ')' || before === ']') && matchAt(/[\w($]/y, s, body)) return false;
+    return token !== '//' || !/[\w)\]]$/.test(prev) || !matchAt(/[ \t]*[\w.]+[ \t]+#(?!\d)/y, s, body);
+  }
+  if (start && !/\s/.test(before)) return false;
   if (token[0] === ';') return !prev || /[\r\n]$/.test(prev);
-  if (token === '/*') return !prev.endsWith('=') || !/^[ \t]*(?:[&#;|]|[\r\n]\s*#)/.test(rest);
-  if (token === '--') return !/^[\w-]/.test(rest);
-  if (token === '#') return !/^\w+[ \t]*[=;({.]/.test(rest);
-  return token !== '//' || !/[\w)\]]$/.test(prev) || !/^[^\r\n/]*#/.test(rest);
+  return token !== '--' || !matchAt(/[\w-]/y, s, body);
 }
 
 function heredoc(s, offset, { word, indent, php, tabs, join }) {
